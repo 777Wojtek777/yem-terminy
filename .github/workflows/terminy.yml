@@ -1,0 +1,27 @@
+name: Terminy odbioru YEM
+
+# Co godzinę: dokłada nowe dni rezerwacji i usuwa stare (warianty wypieków w Shopify).
+# O 22:00 czasu polskiego zamyka zamawianie na jutro. Ręcznie: Actions → ten workflow → Run workflow.
+on:
+  schedule:
+    - cron: '1 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: terminy
+  cancel-in-progress: false
+
+jobs:
+  terminy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node terminy.js
+        env:
+          SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
+          SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
+          SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
