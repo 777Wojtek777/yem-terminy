@@ -1,20 +1,23 @@
 /*
   Pola w produktach widoczne dla pani w adminie (Produkty → wypiek → Metapola).
-  Uruchom raz na sklep: node definicje.js
-  Wypiekom z kolekcji „wypieki” wpisuje też domyślne godziny i sztuki, jeśli są puste.
+  Uruchom na sklepie: node definicje.js  (tworzy brakujące pola, istniejącym poprawia nazwę i opis).
+  Opis działania: nagłówek terminy.js (wersja 1.12 – pula dzienna z porcjami od godziny).
 */
-const { DOMYSLNE_GODZINY, DOMYSLNE_SZTUK } = require('./terminy.js');
 const { polacz } = require('./polacz.js');
 
 const POLA = [
   { key: 'godziny_odbioru', name: 'Godziny odbioru', type: 'single_line_text_field',
-    description: 'Pełne godziny, od których można odebrać, np. „pn 15-18; wt-pt 9-18; sb 10-12”. Dotyczy nowych dni w kalendarzu.' },
-  { key: 'sztuk_na_godzine', name: 'Sztuk na godzinę', type: 'number_integer',
-    description: 'Ile sztuk można zarezerwować na każdą godzinę odbioru (dla nowych dni). Stan konkretnej godziny zmieniasz w wariantach.' },
+    description: 'Dni i pełne godziny odbioru, np. „pn 15-18; wt-pt 9-18; sb 10-12”. Puste = godziny sklepu.' },
+  { key: 'porcje', name: 'Porcje (od godziny = sztuk)', type: 'single_line_text_field',
+    description: 'Ile sztuk jest gotowych od której godziny, np. „9=12; 11=12; 13=12”. Osobno na dni: „pt 9=24; sb 10=24”. Puste = pula na cały dzień (pole niżej) albo bez limitu.' },
+  { key: 'sztuk_na_dzien', name: 'Sztuk na dzień (pula)', type: 'number_integer',
+    description: 'Pula na cały dzień, gdy nie ma porcji; dla oferty na konkretne dni – limit na każdy dzień. Puste = bez limitu. Stan konkretnego dnia zmieniasz w wariantach.' },
   { key: 'daty_odbioru', name: 'Daty odbioru (oferta na konkretne dni)', type: 'list.date',
-    description: 'Tylko dla ofert typu święta: dni, w które można odebrać. Puste = zwykły wypiek (3 dni naprzód).' },
-  { key: 'sztuk_na_dzien', name: 'Sztuk na dzień (oferta na konkretne dni)', type: 'number_integer',
-    description: 'Limit na każdy z dni odbioru oferty. Stan konkretnego dnia zmieniasz w wariantach.' },
+    description: 'Tylko dla ofert typu święta: dni odbioru (bez wyboru godziny). Puste = zwykły wypiek (3 dni naprzód).' },
+  { key: 'zamowienia_do', name: 'Zamówienia do (oferta na konkretne dni)', type: 'date',
+    description: 'Ostatni dzień zamawiania oferty na konkretne dni, np. 12.12. Puste = do dnia odbioru.' },
+  { key: 'sztuk_na_godzine', name: 'Sztuk na godzinę (nieużywane)', type: 'number_integer',
+    description: 'Stare pole – już nieużywane. Ilości wpisuj w „Porcje” albo „Sztuk na dzień (pula)”.' },
   { key: 'sklad', name: 'Skład', type: 'multi_line_text_field',
     description: 'Krótki skład pokazywany w rezerwacji.' },
   { key: 'alergeny', name: 'Alergeny', type: 'multi_line_text_field',
@@ -27,20 +30,10 @@ const POLA = [
   for (const p of POLA) {
     const r = (await gql(`mutation($d:MetafieldDefinitionInput!){ metafieldDefinitionCreate(definition:$d){ createdDefinition{ id } userErrors{ code message } } }`,
       { d: { ...p, namespace: 'yem', ownerType: 'PRODUCT', pin: true, access: { storefront: 'PUBLIC_READ' } } })).metafieldDefinitionCreate;
-    const juz = r.userErrors.some(e => e.code === 'TAKEN');
-    console.log(`${p.name}: ${r.createdDefinition ? 'utworzone' : juz ? 'już było' : JSON.stringify(r.userErrors)}`);
+    if (r.createdDefinition) { console.log(`${p.name}: utworzone`); continue; }
+    if (!r.userErrors.some(e => e.code === 'TAKEN')) { console.log(`${p.name}: ${JSON.stringify(r.userErrors)}`); continue; }
+    const u = (await gql(`mutation($d:MetafieldDefinitionUpdateInput!){ metafieldDefinitionUpdate(definition:$d){ updatedDefinition{ id } userErrors{ message } } }`,
+      { d: { namespace: 'yem', key: p.key, ownerType: 'PRODUCT', name: p.name, description: p.description } })).metafieldDefinitionUpdate;
+    console.log(`${p.name}: było, ${u.updatedDefinition ? 'opis poprawiony' : JSON.stringify(u.userErrors)}`);
   }
-
-  const prod = (await gql(`{ collectionByHandle(handle:"wypieki"){ products(first:50){ nodes{ id title
-    g: metafield(namespace:"yem", key:"godziny_odbioru"){ id } s: metafield(namespace:"yem", key:"sztuk_na_godzine"){ id } } } } }`)).collectionByHandle.products.nodes;
-  const mf = [];
-  for (const p of prod) {
-    if (!p.g) mf.push({ ownerId: p.id, namespace: 'yem', key: 'godziny_odbioru', type: 'single_line_text_field', value: DOMYSLNE_GODZINY });
-    if (!p.s) mf.push({ ownerId: p.id, namespace: 'yem', key: 'sztuk_na_godzine', type: 'number_integer', value: String(DOMYSLNE_SZTUK) });
-  }
-  for (let i = 0; i < mf.length; i += 25) {
-    const r = (await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{ message } } }`, { m: mf.slice(i, i + 25) })).metafieldsSet;
-    if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
-  }
-  console.log(`Domyślne wartości wpisane: ${mf.length}`);
 })().catch(e => { console.error('BŁĄD: ' + e.message); process.exit(1); });

@@ -1,37 +1,42 @@
 ﻿/*
-  Terminy odbioru jako warianty – Z pieca YEM.
+  Terminy odbioru jako warianty – Z pieca YEM (wersja 1.12: pula dzienna z porcjami od godziny).
 
-  Każdy wypiek z kolekcji „wypieki” ma opcję „Odbiór” i osobny wariant na każdą godzinę
-  (np. „24.11 (wt) 16:00”, SKU „ODB-20261124-16”). Stan magazynowy wariantu = ile sztuk
-  zostało na tę godzinę. Shopify sam pilnuje, żeby nie sprzedać więcej.
+  Każdy wypiek z kolekcji „wypieki” / „swieta” ma opcję „Odbiór”. Rodzaje wariantów (SKU):
+  - „ODB-20261202-P11” – PORCJA dnia gotowa od 11:00 (np. 12 szt.). Klient odbierający o 11:00 lub później
+    może brać z każdej porcji gotowej do tej godziny; wcześniejsze godziny widzą tylko wcześniejsze porcje.
+    Porcja zaplanowana przed otwarciem = dostępna od otwarcia (np. pn od 15:00).
+  - „ODB-20261202” – CAŁY DZIEŃ: pula na dzień (stan = sztuki) albo BEZ LIMITU (wariant bez śledzenia stanu).
+  - „ODB-20261202-11” – stary format (sztuki na jedną godzinę) – już nie tworzony, usuwany przy synchronizacji.
 
-  Co robi jedno uruchomienie (można puszczać co godzinę, nic nie zdubluje):
-  - okno rezerwacji: 3 kolejne dni od jutra, a po 22:00 od pojutrza (czas Warszawy),
-  - dokłada brakujące warianty w oknie (stan = „Sztuk na godzinę” z produktu),
-  - usuwa warianty spoza okna (przeszłe i te, których czas zamawiania minął o 22:00),
-  - usuwa nieużywane wartości opcji.
-  Stanów istniejących wariantów nie zmienia, więc ręczne poprawki pani zostają.
+  Co robi jedno uruchomienie (co godzinę, nic nie zdubluje):
+  - okno rezerwacji: 3 dni od dziś (czas Warszawy) z pominięciem niedzieli, np. w piątek: pt, sb, pn.
+    Nie ma godziny granicznej – zamawiać można o każdej porze, także na dziś (dopóki są godziny odbioru i sztuki),
+  - dokłada brakujące warianty, usuwa warianty spoza okna, usuwa nieużywane wartości opcji.
+  Stanów istniejących wariantów nie zmienia, więc sprzedane sztuki i ręczne poprawki pani zostają.
 
-  Ustawienia w produkcie (metapola, pani zmienia je w adminie):
-  - yem.godziny_odbioru: np. „pn 15-18; wt-pt 9-18; sb 10-12” (pełne godziny odbioru, od-do włącznie),
-  - yem.sztuk_na_godzine: liczba sztuk na każdą godzinę dla nowych dni.
-  Oferta na konkretne dni (kolekcja „swieta”, albo każdy produkt z wypełnionymi datami):
-  - yem.daty_odbioru: lista dat; wtedy jeden wariant na dzień (np. „23.12 (śr)”, SKU „ODB-20261223”),
-  - yem.sztuk_na_dzien: limit na cały dzień; puste = produkt pominięty, dopóki pani nie wpisze.
-    Godzinę odbioru klient wybiera z yem.godziny_odbioru (bez limitu na godzinę).
+  Ustawienia w produkcie (metapola yem.*, pani zmienia je w adminie). Brak/błąd danych NIGDY nie blokuje:
+  - godziny_odbioru: np. „pn 15-18; wt-pt 9-18; sb 10-12” (pełne godziny odbioru, od-do włącznie);
+    puste = godziny sklepu (DOMYSLNE_GODZINY). Dni bez godzin = tego dnia produktu nie ma.
+  - porcje: np. „9=12; 11=12; 13=12” (od 9:00 12 szt., od 11:00 kolejne 12…), można osobno na dni:
+    „pt 9=24; sb 10=24”. Puste/błędne = cały dzień bez porcji (pula albo bez limitu).
+  - sztuk_na_dzien: pula na cały dzień, gdy nie ma porcji; puste = bez limitu.
+  Oferta na konkretne dni (np. święta):
+  - daty_odbioru: lista dat; wtedy wariant na każdy dzień („23.12 (śr)”), bez godzin, limit = sztuk_na_dzien
+    (puste = bez limitu),
+  - zamowienia_do: ostatni dzień zamawiania (np. 2026-12-12); później terminy znikają.
+  Pole sztuk_na_godzine jest już nieużywane.
 
   Lokalnie: node terminy.js          (zmienia sklep z .env.shopify)
             node terminy.js --proba  (tylko pokazuje, co by zrobił)
-  W n8n ta sama funkcja synchronizuj() siedzi w węźle Code.
 */
 
 const OPCJA = 'Odbiór';
 const DOMYSLNE_GODZINY = 'pn 15-18; wt-pt 9-18; sb 10-12';
-const DOMYSLNE_SZTUK = 99;
+const DOMYSLNE_SZTUK = 99; // zostawione dla zgodności (definicje.js)
 const DNI_NAPRZOD = 3;
-const ZAMAWIANIE_DO = 22; // dzień wcześniej, godzina w Warszawie
 const DNI = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
 const ALIASY = { sr: 3, 'śr': 3, czw: 4, sob: 6, so: 6, niedz: 0 };
+const DNI_RE = '[a-ząćęłńóśźż.,\\s-]+?';
 
 function numerDnia(t) {
   t = t.trim().toLowerCase().replace(/\.$/, '');
@@ -41,25 +46,49 @@ function numerDnia(t) {
   return i;
 }
 
+// „pn-sb” / „pt, sb” -> [1..6]
+function dniZTekstu(t) {
+  const wynik = [];
+  for (const grupa of t.split(',')) {
+    if (!grupa.trim()) continue;
+    const [a, b] = grupa.split('-').map(numerDnia);
+    const koniec = b === undefined ? a : b;
+    for (let d = a; ; d = (d + 1) % 7) { wynik.push(d); if (d === koniec) break; }
+  }
+  return wynik;
+}
+
 // „pn 15-18; wt-pt 9-18; sb 10-12” -> { 1: [15,16,17,18], 2: [9..18], ... }
 function godzinyZTekstu(tekst) {
   const wynik = {};
   for (const kawalek of String(tekst || '').split(/[;\n]+/)) {
-    const m = kawalek.trim().match(/^([a-ząćęłńóśźż.,\s-]+?)\s+(\d{1,2})(?::00)?\s*[-–]\s*(\d{1,2})(?::00)?$/i);
+    const m = kawalek.trim().match(new RegExp('^(' + DNI_RE + ')\\s+(\\d{1,2})(?::00)?\\s*[-–]\\s*(\\d{1,2})(?::00)?$', 'i'));
     if (!m) { if (kawalek.trim()) throw new Error('Nie rozumiem godzin: „' + kawalek.trim() + '”'); continue; }
-    const od = +m[2], doo = +m[3];
-    for (const grupa of m[1].split(',')) {
-      const [a, b] = grupa.split('-').map(numerDnia);
-      const koniec = b === undefined ? a : b;
-      for (let d = a; ; d = (d + 1) % 7) {
-        wynik[d] = [];
-        for (let h = od; h <= doo; h++) wynik[d].push(h);
-        if (d === koniec) break;
-      }
+    for (const d of dniZTekstu(m[1])) {
+      wynik[d] = [];
+      for (let h = +m[2]; h <= +m[3]; h++) wynik[d].push(h);
     }
   }
   return wynik;
 }
+
+// „9=12; 11=12; 13=12” albo „pn 15=36; wt-pt 9=12, 11=12, 13=12; sb 10=24”
+// -> { wszystkie: [[9,12],[11,12],[13,12]] | null, dni: { 1: [[15,36]], ... } }
+function porcjeZTekstu(tekst) {
+  const wynik = { wszystkie: null, dni: {} };
+  for (const kawalek of String(tekst || '').split(/[;\n]+/)) {
+    const k = kawalek.trim();
+    if (!k) continue;
+    const m = k.match(new RegExp('^(?:(' + DNI_RE + ')\\s+)?((?:\\d{1,2}(?::\\d{2})?\\s*=\\s*\\d+[\\s,]*)+)$', 'i'));
+    if (!m) throw new Error('Nie rozumiem porcji: „' + k + '”');
+    const lista = [...m[2].matchAll(/(\d{1,2})(?::\d{2})?\s*=\s*(\d+)/g)].map(x => [+x[1], +x[2]]).sort((a, b) => a[0] - b[0]);
+    // Porcje bez dnia się sumują („9=12; 11=12”); z dniem – nadpisują ten dzień (porcje dnia po przecinku).
+    if (m[1]) for (const d of dniZTekstu(m[1])) wynik.dni[d] = lista;
+    else wynik.wszystkie = (wynik.wszystkie || []).concat(lista).sort((a, b) => a[0] - b[0]);
+  }
+  return wynik;
+}
+const porcjeDnia = (porcje, dt) => porcje ? (porcje.dni[dt] || porcje.wszystkie || null) : null;
 
 function terazWarszawa(data) {
   const c = {};
@@ -70,20 +99,21 @@ function terazWarszawa(data) {
 
 const dwa = n => String(n).padStart(2, '0');
 
-// Dni okna rezerwacji jako obiekty {rok, mies, dzien, dt (0=nd)}
+// Dni okna rezerwacji jako obiekty {rok, mies, dzien, dt (0=nd), odGodz}.
+// 3 dni od dziś bez niedziel; dziś tylko godziny późniejsze niż bieżąca (odGodz).
 function oknoRezerwacji(teraz) {
   const t = terazWarszawa(teraz);
-  const start = t.godz >= ZAMAWIANIE_DO ? 2 : 1;
   const dni = [];
-  for (let k = start; k < start + DNI_NAPRZOD; k++) {
+  for (let k = 0; dni.length < DNI_NAPRZOD && k < 14; k++) {
     const d = new Date(Date.UTC(t.rok, t.mies - 1, t.dzien + k));
-    dni.push({ rok: d.getUTCFullYear(), mies: d.getUTCMonth() + 1, dzien: d.getUTCDate(), dt: d.getUTCDay() });
+    if (d.getUTCDay() === 0) continue; // niedziela się nie liczy
+    dni.push({ rok: d.getUTCFullYear(), mies: d.getUTCMonth() + 1, dzien: d.getUTCDate(), dt: d.getUTCDay(), odGodz: k === 0 ? t.godz + 1 : 0 });
   }
   return dni;
 }
 
-const sku = (d, h) => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}-${dwa(h)}`;
-const nazwa = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) ${dwa(h)}:00`;
+const skuPorcji = (d, h) => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}-P${dwa(h)}`;
+const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) od ${dwa(h)}:00`;
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
 const KOLEKCJE = ['wypieki', 'swieta'];
@@ -92,16 +122,75 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   id handle title
   options{ id name optionValues{ id name hasVariants } }
   godziny: metafield(namespace:"yem", key:"godziny_odbioru"){ value }
-  sztuk: metafield(namespace:"yem", key:"sztuk_na_godzine"){ value }
+  porcje: metafield(namespace:"yem", key:"porcje"){ value }
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
-  variants(first:250){ nodes{ id title sku price inventoryQuantity } }
+  zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
+  variants(first:250){ nodes{ id title sku price inventoryQuantity inventoryItem{ id tracked } } }
 } } } }`;
+
+const liczba = mf => {
+  if (!mf || mf.value == null || String(mf.value).trim() === '') return null;
+  const n = parseInt(mf.value, 10);
+  return Number.isFinite(n) ? Math.max(0, n) : null;
+};
+
+/* Czego produkt chce: Map sku -> { nazwa, ile (null = bez limitu) }. Nigdy nie rzuca – złe dane = log i bezpieczny domyślny. */
+function terminyProduktu(p, okno, dzisNr, log) {
+  const chce = new Map();
+  const pula = liczba(p.sztukDzien);
+
+  let daty = [];
+  try { daty = p.daty && p.daty.value ? JSON.parse(p.daty.value) : []; } catch (e) { daty = []; }
+  if (!Array.isArray(daty)) daty = [];
+  daty = daty.filter(t => /^\d{4}-\d{2}-\d{2}$/.test(t));
+
+  if (daty.length) {
+    // Oferta na konkretne dni: wariant na dzień, bez godzin.
+    const doKiedy = p.zamowieniaDo && /^\d{4}-\d{2}-\d{2}/.test(p.zamowieniaDo.value || '') ? +p.zamowieniaDo.value.slice(0, 10).replace(/-/g, '') : null;
+    if (doKiedy !== null && dzisNr > doKiedy) return { chce, opis: 'zamawianie zakończone (' + p.zamowieniaDo.value + ')' };
+    for (const t of daty.slice().sort()) {
+      const [r, m, dd] = t.split('-').map(Number);
+      if (r * 1e4 + m * 100 + dd < dzisNr) continue; // dzień już minął
+      const d = { rok: r, mies: m, dzien: dd, dt: new Date(Date.UTC(r, m - 1, dd)).getUTCDay() };
+      chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
+    }
+    return { chce, opis: 'konkretne dni, ' + (pula === null ? 'bez limitu' : pula + ' szt./dzień') };
+  }
+
+  let godziny;
+  try { godziny = godzinyZTekstu((p.godziny && p.godziny.value) || DOMYSLNE_GODZINY); }
+  catch (e) { log(`${p.title}: ${e.message} – biorę godziny sklepu`); godziny = godzinyZTekstu(DOMYSLNE_GODZINY); }
+  let porcje = null;
+  try { porcje = p.porcje && p.porcje.value ? porcjeZTekstu(p.porcje.value) : null; }
+  catch (e) { log(`${p.title}: ${e.message} – bez porcji (${pula === null ? 'bez limitu' : 'pula ' + pula})`); porcje = null; }
+
+  const opisy = new Set();
+  for (const d of okno) {
+    const gd = godziny[d.dt] || [];
+    if (!gd.length || Math.max(...gd) < d.odGodz) continue; // tego dnia nie odbieramy albo dziś już po godzinach
+    const ost = Math.max(...gd);
+    const lista = (porcjeDnia(porcje, d.dt) || []).filter(([h, n]) => {
+      if (h > ost) { log(`${p.title}: porcja od ${h}:00 w ${DNI[d.dt]} jest po ostatniej godzinie odbioru (${ost}:00) – pomijam`); return false; }
+      return true;
+    });
+    if (lista.length) {
+      for (const [h, n] of lista) chce.set(skuPorcji(d, h), { nazwa: nazwaPorcji(d, h), ile: n });
+      opisy.add('porcje');
+    } else {
+      chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
+      opisy.add(pula === null ? 'bez limitu' : 'pula ' + pula);
+    }
+  }
+  return { chce, opis: [...opisy].join(', ') || 'brak dni w oknie' };
+}
 
 async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
   const lok = (await gql('{ locations(first:1){ nodes{ id } } }')).locations.nodes[0].id;
   const okno = oknoRezerwacji(teraz);
-  log('Okno rezerwacji: ' + okno.map(d => nazwa(d, 0).slice(0, 11)).join(', ') + (proba ? '  [PRÓBA]' : ''));
+  const dzis = terazWarszawa(teraz);
+  const dzisNr = dzis.rok * 1e4 + dzis.mies * 100 + dzis.dzien;
+  log('Okno rezerwacji: ' + okno.map(nazwaDnia).join(', ') + (proba ? '  [PRÓBA]' : ''));
 
   const produkty = [], byly = new Set();
   for (const kolekcja of KOLEKCJE) {
@@ -113,90 +202,94 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       po = c.products.pageInfo.endCursor;
     }
   }
-  const pierwszyDzien = okno[0].rok * 1e4 + okno[0].mies * 100 + okno[0].dzien;
 
   const raport = [];
   for (const p of produkty) {
-    const cena = p.variants.nodes[0].price;
-    const chce = new Map(); // sku -> nazwa
-    let sztuk, opisLimitu;
-
-    let daty = [];
-    try { daty = p.daty && p.daty.value ? JSON.parse(p.daty.value) : []; } catch (e) { daty = []; }
-    if (daty.length) {
-      // Oferta na konkretne dni (np. święta): jeden wariant na dzień, limit na cały dzień.
-      sztuk = p.sztukDzien && p.sztukDzien.value !== '' ? Math.max(0, parseInt(p.sztukDzien.value, 10) || 0) : null;
-      if (sztuk === null) { log(`${p.title}: ma daty, ale brak „Sztuk na dzień” – uzupełnij, pomijam`); continue; }
-      for (const t of daty.slice().sort()) {
-        const [r, m, dd] = t.split('-').map(Number);
-        if (r * 1e4 + m * 100 + dd < pierwszyDzien) continue; // minął czas zamawiania (do 22:00 dzień wcześniej)
-        const d = { rok: r, mies: m, dzien: dd, dt: new Date(Date.UTC(r, m - 1, dd)).getUTCDay() };
-        chce.set(skuDnia(d), nazwaDnia(d));
-      }
-      opisLimitu = `po ${sztuk} szt./dzień`;
-    } else {
-      // Zwykłe wypieki: okno 3 dni, wariant na każdą godzinę.
-      const godziny = godzinyZTekstu((p.godziny && p.godziny.value) || DOMYSLNE_GODZINY);
-      sztuk = p.sztuk && p.sztuk.value !== '' ? Math.max(0, parseInt(p.sztuk.value, 10) || 0) : DOMYSLNE_SZTUK;
-      for (const d of okno) for (const h of godziny[d.dt] || []) chce.set(sku(d, h), nazwa(d, h));
-      opisLimitu = `po ${sztuk} szt./godz.`;
+    try {
+      raport.push(await jedenProdukt(p));
+    } catch (e) {
+      // Błąd jednego produktu nie zatrzymuje reszty.
+      log(`${p.title}: BŁĄD ${e.message}`);
+      raport.push(`${p.title}: BŁĄD`);
     }
+  }
+  raport.forEach(r => log(r));
+  return raport;
 
+  async function jedenProdukt(p) {
+    const cena = p.variants.nodes[0].price;
+    const { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
     let warianty = p.variants.nodes;
-    let opcja = p.options.find(o => o.name === OPCJA);
-    const zm = { dodane: 0, usuniete: 0 };
+    const opcja = p.options.find(o => o.name === OPCJA);
+    const zm = { dodane: 0, usuniete: 0, sledzenie: 0 };
 
-    // Produkt bez opcji „Odbiór” (np. świeżo dodany z jednym wariantem): zamień go na pierwszy termin.
+    // Produkt bez opcji „Odbiór” (świeżo dodany z jednym wariantem): zamień go na pierwszy termin.
     if (!opcja) {
       const pierwszy = [...chce.entries()][0];
-      if (!pierwszy) { log(`${p.title}: brak godzin odbioru w oknie, pomijam`); continue; }
+      if (!pierwszy) return `${p.title}: brak terminów (${opis}), pomijam`;
       if (warianty.length > 1 || p.options.length > 1 || p.options[0].name !== 'Title') {
-        log(`${p.title}: ma inne opcje (${p.options.map(o => o.name).join(', ')}) – nie ruszam, popraw ręcznie`);
-        continue;
+        return `${p.title}: ma inne opcje (${p.options.map(o => o.name).join(', ')}) – nie ruszam, popraw ręcznie`;
       }
+      const [s, t] = pierwszy, v = warianty[0];
       if (!proba) {
         const r = (await gql(`mutation($id:ID!,$o:[OptionCreateInput!]!){ productOptionsCreate(productId:$id, options:$o, variantStrategy:LEAVE_AS_IS){ userErrors{message} } }`,
-          { id: p.id, o: [{ name: OPCJA, values: [{ name: pierwszy[1] }] }] })).productOptionsCreate;
-        if (r.userErrors.length) throw new Error(p.title + ': ' + JSON.stringify(r.userErrors));
-        const v = warianty[0];
+          { id: p.id, o: [{ name: OPCJA, values: [{ name: t.nazwa }] }] })).productOptionsCreate;
+        if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
         const u = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
-          { p: p.id, v: [{ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: pierwszy[0], tracked: true, requiresShipping: false } }] })).productVariantsBulkUpdate;
-        if (u.userErrors.length) throw new Error(p.title + ': ' + JSON.stringify(u.userErrors));
-        await ustawStan(gql, v.id, lok, sztuk);
+          { p: p.id, v: [{ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: t.ile !== null, requiresShipping: false } }] })).productVariantsBulkUpdate;
+        if (u.userErrors.length) throw new Error(JSON.stringify(u.userErrors));
+        if (t.ile !== null) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
       }
-      warianty = [{ ...warianty[0], sku: pierwszy[0], title: pierwszy[1] }];
+      warianty = [{ ...v, sku: s, title: t.nazwa, inventoryItem: { ...v.inventoryItem, tracked: t.ile !== null } }];
       zm.dodane++;
     }
 
+    // Istniejące terminy: dopasuj śledzenie stanu (bez limitu <-> pula). Stanu śledzonych nie zmieniamy.
+    for (const v of warianty) {
+      const t = chce.get(v.sku);
+      if (!t || !v.inventoryItem) continue;
+      const maBycSledzony = t.ile !== null;
+      if (v.inventoryItem.tracked !== maBycSledzony) {
+        if (!proba) {
+          await sledz(gql, v.inventoryItem.id, maBycSledzony);
+          if (maBycSledzony) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
+        }
+        zm.sledzenie++;
+      }
+    }
+
     const sa = new Set(warianty.map(v => v.sku));
-    const nowe = [...chce.entries()].filter(([s]) => !sa.has(s)).map(([s, n]) => ({
-      optionValues: [{ optionName: OPCJA, name: n }],
+    const nowe = [...chce.entries()].filter(([s]) => !sa.has(s)).map(([s, t]) => ({
+      optionValues: [{ optionName: OPCJA, name: t.nazwa }],
       price: cena,
       inventoryPolicy: 'DENY',
-      inventoryItem: { sku: s, tracked: true, requiresShipping: false },
-      inventoryQuantities: [{ locationId: lok, availableQuantity: sztuk }],
+      inventoryItem: { sku: s, tracked: t.ile !== null, requiresShipping: false },
+      ...(t.ile !== null ? { inventoryQuantities: [{ locationId: lok, availableQuantity: t.ile }] } : {}),
     }));
     if (nowe.length && !proba) {
       for (let i = 0; i < nowe.length; i += 100) {
         const r = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkCreate(productId:$p, variants:$v){ userErrors{field message} } }`,
           { p: p.id, v: nowe.slice(i, i + 100) })).productVariantsBulkCreate;
-        if (r.userErrors.length) throw new Error(p.title + ': ' + JSON.stringify(r.userErrors));
+        if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
       }
     }
     zm.dodane += nowe.length;
 
-    // Usuń warianty spoza okna. Zostaw zawsze co najmniej jeden (Shopify tego wymaga) – wtedy ze stanem 0.
-    let doUsuniecia = warianty.filter(v => !chce.has(v.sku));
+    // Usuń warianty spoza okna. Zostaw zawsze co najmniej jeden (Shopify tego wymaga) – śledzony ze stanem 0.
+    const doUsuniecia = warianty.filter(v => !chce.has(v.sku));
     const zostanie = warianty.length + nowe.length - doUsuniecia.length;
     if (zostanie < 1 && doUsuniecia.length) {
       const ostatni = doUsuniecia.pop();
-      if (!proba) await ustawStan(gql, ostatni.id, lok, 0);
-      log(`${p.title}: brak terminów w oknie, zostawiam „${ostatni.title}” ze stanem 0`);
+      if (!proba && ostatni.inventoryItem) {
+        if (!ostatni.inventoryItem.tracked) await sledz(gql, ostatni.inventoryItem.id, true);
+        if (ostatni.inventoryItem.tracked === false || ostatni.inventoryQuantity !== 0) await ustawStan(gql, ostatni.inventoryItem.id, lok, 0);
+      }
+      log(`${p.title}: brak terminów (${opis}), zostawiam „${ostatni.title}” ze stanem 0`);
     }
     if (doUsuniecia.length && !proba) {
       const r = (await gql(`mutation($p:ID!,$v:[ID!]!){ productVariantsBulkDelete(productId:$p, variantsIds:$v){ userErrors{message} } }`,
         { p: p.id, v: doUsuniecia.map(v => v.id) })).productVariantsBulkDelete;
-      if (r.userErrors.length) throw new Error(p.title + ': ' + JSON.stringify(r.userErrors));
+      if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
     }
     zm.usuniete = doUsuniecia.length;
 
@@ -210,21 +303,23 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
         if (r.userErrors.length) log(`${p.title}: nie usunięto pustych wartości opcji ${JSON.stringify(r.userErrors)}`);
       }
     }
-
-    raport.push(`${p.title}: +${zm.dodane} / −${zm.usuniete} (${opisLimitu})`);
+    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''} (${opis})`;
   }
-  raport.forEach(r => log(r));
-  return raport;
 }
 
-async function ustawStan(gql, wariantId, lok, ile) {
-  const v = (await gql(`query($id:ID!){ productVariant(id:$id){ inventoryItem{ id } } }`, { id: wariantId })).productVariant;
-  const r = (await gql(`mutation($i:InventorySetQuantitiesInput!){ inventorySetQuantities(input:$i){ userErrors{message} } }`,
-    { i: { name: 'available', reason: 'correction', ignoreCompareQuantity: true, quantities: [{ inventoryItemId: v.inventoryItem.id, locationId: lok, quantity: ile }] } })).inventorySetQuantities;
+async function sledz(gql, inventoryItemId, tracked) {
+  const r = (await gql(`mutation($id:ID!,$i:InventoryItemInput!){ inventoryItemUpdate(id:$id, input:$i){ userErrors{message} } }`,
+    { id: inventoryItemId, i: { tracked } })).inventoryItemUpdate;
   if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
 }
 
-module.exports = { synchronizuj, godzinyZTekstu, oknoRezerwacji, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK };
+async function ustawStan(gql, inventoryItemId, lok, ile) {
+  const r = (await gql(`mutation($i:InventorySetQuantitiesInput!){ inventorySetQuantities(input:$i){ userErrors{message} } }`,
+    { i: { name: 'available', reason: 'correction', ignoreCompareQuantity: true, quantities: [{ inventoryItemId, locationId: lok, quantity: ile }] } })).inventorySetQuantities;
+  if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
+}
+
+module.exports = { synchronizuj, godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK };
 
 // ---- uruchomienie lokalne ----
 if (require.main === module) {
