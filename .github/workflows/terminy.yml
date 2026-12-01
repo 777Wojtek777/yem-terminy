@@ -4,7 +4,7 @@ name: Terminy odbioru YEM
 # O 22:00 czasu polskiego zamyka zamawianie na jutro. Ręcznie: Actions → ten workflow → Run workflow.
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
 
 concurrency:
