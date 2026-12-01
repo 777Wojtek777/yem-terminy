@@ -118,7 +118,7 @@ const skuPorcji = (d, h) => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}-P${dwa(h)
 const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) od ${dwa(h)}:00`;
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
-const KOLEKCJE = ['wypieki', 'swieta'];
+const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
 
 const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
   id handle title
