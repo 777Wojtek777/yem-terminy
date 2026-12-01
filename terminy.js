@@ -98,6 +98,8 @@ function terazWarszawa(data) {
 }
 
 const dwa = n => String(n).padStart(2, '0');
+// „pół” -> „pol” (do SKU wersji, np. ODB-20261223/pol)
+const slug = t => String(t).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 // Dni okna rezerwacji jako obiekty {rok, mies, dzien, dt (0=nd), odGodz}.
 // 3 dni od dziś bez niedziel; dziś tylko godziny późniejsze niż bieżąca (odGodz).
@@ -126,7 +128,7 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
-  variants(first:250){ nodes{ id title sku price inventoryQuantity inventoryItem{ id tracked } } }
+  variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked } } }
 } } } }`;
 
 const liczba = mf => {
@@ -218,7 +220,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
 
   async function jedenProdukt(p) {
     const cena = p.variants.nodes[0].price;
-    const { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
+    let { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
     let warianty = p.variants.nodes;
     const opcja = p.options.find(o => o.name === OPCJA);
     const zm = { dodane: 0, usuniete: 0, sledzenie: 0 };
@@ -244,6 +246,36 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       zm.dodane++;
     }
 
+    // Inne opcje (np. „Rozmiar”: cały / pół): każdy termin × każda wersja; cena wersji z jej istniejącego wariantu.
+    const wersje = new Map(); // „pół” -> { opts, cena }
+    for (const v of warianty) {
+      const opts = (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title');
+      const k = opts.map(o => o.value).join(' / ');
+      if (!wersje.has(k)) wersje.set(k, { opts, cena: v.price });
+    }
+    if (!wersje.size) wersje.set('', { opts: [], cena });
+    const chceTermin = chce;
+    chce = new Map(); // sku -> { nazwa, ile, opts, cena, wersja }
+    for (const [s, t] of chceTermin) for (const [k, w] of wersje) chce.set(k ? s + '/' + slug(k) : s, { ...t, opts: w.opts, cena: w.cena, wersja: k });
+    const kombinacja = (nazwa, opts) => [nazwa, ...opts.map(o => o.value)].join('|');
+    const wersjaWariantu = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
+
+    // Wariant o tej samej kombinacji opcji, ale innym SKU (np. po dodaniu „Rozmiaru”): tylko poprawiamy SKU.
+    const wgSku = new Set(warianty.map(v => v.sku));
+    const poKombinacji = new Map([...chce].filter(([s]) => !wgSku.has(s)).map(([s, t]) => [kombinacja(t.nazwa, t.opts), s]));
+    const poprawSku = [];
+    for (const v of warianty) {
+      if (chce.has(v.sku) || !v.selectedOptions) continue;
+      const odb = v.selectedOptions.find(o => o.name === OPCJA);
+      const s = odb && poKombinacji.get(kombinacja(odb.value, v.selectedOptions.filter(o => o.name !== OPCJA && o.name !== 'Title')));
+      if (s) { poprawSku.push({ id: v.id, inventoryItem: { sku: s } }); v.sku = s; }
+    }
+    if (poprawSku.length && !proba) {
+      const r = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
+        { p: p.id, v: poprawSku })).productVariantsBulkUpdate;
+      if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
+    }
+
     // Istniejące terminy: dopasuj śledzenie stanu (bez limitu <-> pula). Stanu śledzonych nie zmieniamy.
     for (const v of warianty) {
       const t = chce.get(v.sku);
@@ -260,8 +292,8 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
 
     const sa = new Set(warianty.map(v => v.sku));
     const nowe = [...chce.entries()].filter(([s]) => !sa.has(s)).map(([s, t]) => ({
-      optionValues: [{ optionName: OPCJA, name: t.nazwa }],
-      price: cena,
+      optionValues: [{ optionName: OPCJA, name: t.nazwa }, ...t.opts.map(o => ({ optionName: o.name, name: o.value }))],
+      price: t.cena,
       inventoryPolicy: 'DENY',
       inventoryItem: { sku: s, tracked: t.ile !== null, requiresShipping: false },
       ...(t.ile !== null ? { inventoryQuantities: [{ locationId: lok, availableQuantity: t.ile }] } : {}),
@@ -275,11 +307,15 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     }
     zm.dodane += nowe.length;
 
-    // Usuń warianty spoza okna. Zostaw zawsze co najmniej jeden (Shopify tego wymaga) – śledzony ze stanem 0.
-    const doUsuniecia = warianty.filter(v => !chce.has(v.sku));
-    const zostanie = warianty.length + nowe.length - doUsuniecia.length;
-    if (zostanie < 1 && doUsuniecia.length) {
-      const ostatni = doUsuniecia.pop();
+    // Usuń warianty spoza okna. Z każdej wersji (np. cały / pół) zostaw co najmniej jeden – śledzony ze stanem 0
+    // (Shopify wymaga wariantu, a wersja zachowuje cenę na kolejne dni).
+    let doUsuniecia = warianty.filter(v => !chce.has(v.sku));
+    for (const k of wersje.keys()) {
+      const zostaje = [...chce.values()].some(t => t.wersja === k);
+      const zWersji = doUsuniecia.filter(v => wersjaWariantu(v) === k);
+      if (zostaje || !zWersji.length) continue;
+      const ostatni = zWersji[zWersji.length - 1];
+      doUsuniecia = doUsuniecia.filter(v => v !== ostatni);
       if (!proba && ostatni.inventoryItem) {
         if (!ostatni.inventoryItem.tracked) await sledz(gql, ostatni.inventoryItem.id, true);
         if (ostatni.inventoryItem.tracked === false || ostatni.inventoryQuantity !== 0) await ustawStan(gql, ostatni.inventoryItem.id, lok, 0);
