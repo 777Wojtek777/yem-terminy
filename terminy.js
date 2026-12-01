@@ -115,7 +115,8 @@ function oknoRezerwacji(teraz) {
 }
 
 const skuPorcji = (d, h) => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}-P${dwa(h)}`;
-const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) od ${dwa(h)}:00`;
+// „gotowe od”, nie „od” – godzina porcji to nie godzina odbioru (ta jest w polu „Odbiór” pozycji zamówienia).
+const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) gotowe od ${dwa(h)}:00`;
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
 const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
@@ -168,9 +169,9 @@ function terminyProduktu(p, okno, dzisNr, log) {
   catch (e) { log(`${p.title}: ${e.message} – bez porcji (${pula === null ? 'bez limitu' : 'pula ' + pula})`); porcje = null; }
 
   const opisy = new Set();
-  for (const d of okno) {
+  const dzien = d => {
     const gd = godziny[d.dt] || [];
-    if (!gd.length || Math.max(...gd) < d.odGodz) continue; // tego dnia nie odbieramy albo dziś już po godzinach
+    if (!gd.length || Math.max(...gd) < d.odGodz) return false; // tego dnia nie odbieramy albo dziś już po godzinach
     const ost = Math.max(...gd);
     const lista = (porcjeDnia(porcje, d.dt) || []).filter(([h, n]) => {
       if (h > ost) { log(`${p.title}: porcja od ${h}:00 w ${DNI[d.dt]} jest po ostatniej godzinie odbioru (${ost}:00) – pomijam`); return false; }
@@ -182,6 +183,17 @@ function terminyProduktu(p, okno, dzisNr, log) {
     } else {
       chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
       opisy.add(pula === null ? 'bez limitu' : 'pula ' + pula);
+    }
+    return true;
+  };
+  for (const d of okno) dzien(d);
+  // Wypiek bez żadnego dnia w oknie (np. finansjerki tylko pt/sb): dokładamy jego najbliższy dzień po oknie (do 2 tygodni).
+  if (!chce.size && okno.length) {
+    const o = okno[okno.length - 1];
+    for (let k = 1; k <= 14; k++) {
+      const x = new Date(Date.UTC(o.rok, o.mies - 1, o.dzien + k));
+      if (x.getUTCDay() === 0) continue;
+      if (dzien({ rok: x.getUTCFullYear(), mies: x.getUTCMonth() + 1, dzien: x.getUTCDate(), dt: x.getUTCDay(), odGodz: 0 })) { opisy.add('najbliższy dzień po oknie'); break; }
     }
   }
   return { chce, opis: [...opisy].join(', ') || 'brak dni w oknie' };
@@ -276,6 +288,24 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
     }
 
+    // Istniejące terminy ze starą nazwą (np. „03.12 (cz) od 11:00” → „03.12 (cz) gotowe od 11:00”): zmieniamy tylko nazwę wartości opcji.
+    if (opcja) {
+      const nazwy = new Map();
+      for (const v of warianty) {
+        const t = chce.get(v.sku), odb = (v.selectedOptions || []).find(o => o.name === OPCJA);
+        if (t && odb && odb.value !== t.nazwa) nazwy.set(odb.value, t.nazwa);
+      }
+      const zajete = new Set(opcja.optionValues.map(x => x.name));
+      const doZmiany = [...nazwy].filter(([, n]) => !zajete.has(n))
+        .map(([s, n]) => ({ id: (opcja.optionValues.find(x => x.name === s) || {}).id, name: n })).filter(x => x.id);
+      if (doZmiany.length && !proba) {
+        const r = (await gql(`mutation($p:ID!,$o:OptionUpdateInput!,$u:[OptionValueUpdateInput!]){ productOptionUpdate(productId:$p, option:$o, optionValuesToUpdate:$u){ userErrors{message} } }`,
+          { p: p.id, o: { id: opcja.id }, u: doZmiany })).productOptionUpdate;
+        if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
+      }
+      if (doZmiany.length) zm.nazwy = doZmiany.length;
+    }
+
     // Istniejące terminy: dopasuj śledzenie stanu (bez limitu <-> pula). Stanu śledzonych nie zmieniamy.
     for (const v of warianty) {
       const t = chce.get(v.sku);
@@ -339,7 +369,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
         if (r.userErrors.length) log(`${p.title}: nie usunięto pustych wartości opcji ${JSON.stringify(r.userErrors)}`);
       }
     }
-    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''} (${opis})`;
+    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''}${zm.nazwy ? ' / nazwy ' + zm.nazwy : ''} (${opis})`;
   }
 }
 
