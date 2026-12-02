@@ -2,19 +2,30 @@ name: Terminy odbioru YEM
 
 # Co godzinę: dokłada nowe dni rezerwacji i usuwa stare (warianty wypieków w Shopify).
 # O 22:00 czasu polskiego zamyka zamawianie na jutro. Ręcznie: Actions → ten workflow → Run workflow.
+#
+# Działa łańcuchem: każdy przebieg czeka do następnej pełnej godziny (+5 min) i sam uruchamia kolejny.
+# Cron GitHuba jest tylko zapasem: gdy łańcuch się przerwie, pierwszy przebieg z crona go wznawia.
 on:
   schedule:
-    - cron: '7,17,27,37,47,57 * * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
+    inputs:
+      lancuch:
+        description: 'Przebieg z łańcucha (ustawia automat)'
+        type: boolean
+        default: false
 
-concurrency:
-  group: terminy
-  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   terminy:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: terminy
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,3 +36,30 @@ jobs:
           SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
           SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
+
+  nastepny:
+    needs: terminy
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Czy łańcuch już działa
+        id: straz
+        run: |
+          if [ "${{ inputs.lancuch }}" = "true" ]; then echo "dalej=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          inne=$(gh run list -R "$REPO" -w terminy.yml -L 30 --json databaseId,status \
+            -q "[.[] | select(.databaseId != $GITHUB_RUN_ID and .status != \"completed\")] | length")
+          echo "Inne aktywne przebiegi: $inne"
+          if [ "$inne" = "0" ]; then echo "dalej=1" >> "$GITHUB_OUTPUT"; else echo "dalej=0" >> "$GITHUB_OUTPUT"; fi
+      - name: Czekaj do następnej godziny i uruchom kolejny przebieg
+        if: steps.straz.outputs.dalej == '1'
+        run: |
+          gh api -X PUT "repos/$REPO/actions/workflows/terminy.yml/enable" || true
+          teraz=$(date +%s)
+          nastepny=$(( (teraz / 3600 + 1) * 3600 + 300 ))
+          echo "Czekam $(( nastepny - teraz )) s"
+          sleep $(( nastepny - teraz ))
+          gh workflow run terminy.yml -R "$REPO" --ref main -f lancuch=true
