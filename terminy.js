@@ -133,7 +133,8 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
   variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked }
-    pula: metafield(namespace:"yem", key:"pula"){ value } } }
+    pula: metafield(namespace:"yem", key:"pula"){ value }
+    alergeny: metafield(namespace:"yem", key:"alergeny"){ namespace key type value } } }
 } } } }`;
 
 const liczba = mf => {
@@ -267,16 +268,18 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     }
 
     // Inne opcje (np. „Rozmiar”: cały / pół): każdy termin × każda wersja; cena wersji z jej istniejącego wariantu.
-    const wersje = new Map(); // „pół” -> { opts, cena }
+    const wersje = new Map();
     for (const v of warianty) {
       const opts = (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title');
       const k = opts.map(o => o.value).join(' / ');
-      if (!wersje.has(k)) wersje.set(k, { opts, cena: v.price });
+      if (!wersje.has(k)) wersje.set(k, { opts, cena: v.price, alergeny: null });
+      const wersja = wersje.get(k);
+      wersja.alergeny ??= v.alergeny;
     }
     if (!wersje.size) wersje.set('', { opts: [], cena });
     const chceTermin = chce;
     chce = new Map(); // sku -> { nazwa, ile, opts, cena, wersja }
-    for (const [s, t] of chceTermin) for (const [k, w] of wersje) chce.set(k ? s + '/' + slug(k) : s, { ...t, opts: w.opts, cena: w.cena, wersja: k });
+    for (const [s, t] of chceTermin) for (const [k, w] of wersje) chce.set(k ? s + '/' + slug(k) : s, { ...t, ...w, wersja: k });
     const kombinacja = (nazwa, opts) => [nazwa, ...opts.map(o => o.value)].join('|');
     const wersjaWariantu = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
 
@@ -348,7 +351,10 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       inventoryPolicy: 'DENY',
       inventoryItem: { sku: s, tracked: true, requiresShipping: false },
       inventoryQuantities: [{ locationId: lok, availableQuantity: t.ile }],
-      metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }],
+      metafields: [
+        { namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) },
+        ...(t.alergeny ? [t.alergeny] : []),
+      ],
     }));
     if (nowe.length && !proba) {
       for (let i = 0; i < nowe.length; i += 100) {
@@ -366,7 +372,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       const zostaje = [...chce.values()].some(t => t.wersja === k);
       const zWersji = doUsuniecia.filter(v => wersjaWariantu(v) === k);
       if (zostaje || !zWersji.length) continue;
-      const ostatni = zWersji[zWersji.length - 1];
+      const ostatni = zWersji.find(v => v.alergeny) ?? zWersji[zWersji.length - 1];
       doUsuniecia = doUsuniecia.filter(v => v !== ostatni);
       if (!proba && ostatni.inventoryItem) {
         if (!ostatni.inventoryItem.tracked) await sledz(gql, ostatni.inventoryItem.id, true);
