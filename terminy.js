@@ -180,9 +180,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
   const opisy = new Set();
   const dzien = d => {
     const gd = godziny[d.dt] || [];
-    // Główna oferta zachowuje ostatnią godzinę odbioru. Motyw przestaje przyjmować zamówienia na dziś 30 minut przed zamknięciem.
-    const odGodz = p.ofertaGlowna ? Math.max(0, d.odGodz - 1) : d.odGodz;
-    if (!gd.length || Math.max(...gd) < odGodz) return false;
+    if (!gd.length || Math.max(...gd) < d.odGodz) return false; // tego dnia nie odbieramy albo dziś już po godzinach
     const ost = Math.max(...gd);
     const zaplanowane = porcjeDnia(porcje, d.dt);
     const lista = (zaplanowane || []).filter(([h]) => {
@@ -229,23 +227,19 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
   const dzisNr = dzis.rok * 1e4 + dzis.mies * 100 + dzis.dzien;
   log('Okno rezerwacji: ' + okno.map(nazwaDnia).join(', ') + (proba ? '  [PRÓBA]' : ''));
 
-  const produkty = new Map();
+  const produkty = [], byly = new Set();
   for (const kolekcja of KOLEKCJE) {
     for (let po = null; ;) {
       const c = (await gql(Q_PRODUKTY, { k: kolekcja, po })).collectionByHandle;
       if (!c) { log(`Brak kolekcji „${kolekcja}”, pomijam`); break; }
-      for (const p of c.products.nodes) {
-        const poprzedni = produkty.get(p.id);
-        const ofertaGlowna = kolekcja === 'wypieki' && (poprzedni?.ofertaGlowna ?? true);
-        produkty.set(p.id, { ...(poprzedni || p), ofertaGlowna });
-      }
+      for (const p of c.products.nodes) if (!byly.has(p.id)) { byly.add(p.id); produkty.push(p); }
       if (!c.products.pageInfo.hasNextPage) break;
       po = c.products.pageInfo.endCursor;
     }
   }
 
   const raport = [];
-  for (const p of produkty.values()) {
+  for (const p of produkty) {
     try {
       raport.push(await jedenProdukt(p));
     } catch (e) {
