@@ -5,7 +5,8 @@
   - Każdy termin odbioru to osobny wariant produktu ze swoim stanem magazynowym:
       ODB-20261202          – cały dzień (pula dnia z pola „sztuk_na_dzien”; pole puste = bez limitu = 999),
       ODB-20261202-P11      – porcja gotowa od 11:00 (z pola „porcje”, np. „9=12; 11=12; 13=12”),
-      …/caly, …/pol         – to samo osobno dla każdej wersji (cały / pół) – każda wersja ma własną pulę.
+      …/caly, …/pol         – terminy poszczególnych wersji (cały / pół).
+  - Pole „pula_polowek” włącza wspólną pulę na dzień: /pol ma stan w połówkach, a Shopify liczy dostępność /caly z dwóch połówek.
   - Klient odbierający o 13:00 może brać z porcji od 9, 11 i 13 (sumują się), wcześniejsza godzina widzi tylko wcześniejsze porcje.
     Na dziś klient kupuje do ostatniej godziny odbioru (godzina, która minęła, znika z kalendarza).
   - Przy każdym terminie: pula = ile ustawiono (pole wariantu yem.pula), kupione = pula − zostało,
@@ -20,7 +21,9 @@
     node ilosci.js cynamon                            jeden wypiek (fragment nazwy; „świąteczny” = wersja z oferty świątecznej, np. pierniki)
     node ilosci.js cynamon 02.12 od 11 = 20 --tak     porcja od 11:00 dnia 02.12: pula = 20 (zostało = 20 − kupione)
     node ilosci.js cynamon 02.12 od 11 +5 --tak       pula +5 (albo -3)
-    node ilosci.js piernik staropolski 03.12 pół = 4 --tak     wersja: cały / pół
+    node ilosci.js --handle piernik-staropolski              dokładny uchwyt produktu, także gdy tytuły się powtarzają
+    node ilosci.js --handle piernik-staropolski 03.12 = 6 --tak  wspólna pula na ten dzień: 6 połówek
+    node ilosci.js --handle piernik-staropolski na-stale sztuk 6 --tak  wspólna pula na kolejne dni: 6 połówek dziennie
     node ilosci.js sernik waniliowy 23.12 pół bez glutenu = 3 --tak   wersja z kilku opcji (Rozmiar + Wersja)
     node ilosci.js miodownik na-stale cena pół 159,00 --tak    cena wersji we wszystkich jej terminach (bez wersji: cena produktu)
     node ilosci.js cynamon na-stale porcje "9=24; 11=12" --tak  liczby porcji na kolejne dni (godziny bez zmian)
@@ -36,14 +39,15 @@ const bezPl = t => String(t).toLowerCase().replace(/ł/g, 'l').normalize('NFD').
 const slug = t => bezPl(t).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
-  id title status
+  id title handle status
   options{ name }
   godziny: metafield(namespace:"yem", key:"godziny_odbioru"){ value }
   porcje: metafield(namespace:"yem", key:"porcje"){ value }
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
+  pulaPolowek: metafield(namespace:"yem", key:"pula_polowek"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
-  variants(first:250){ nodes{ id title sku price selectedOptions{ name value } pula: metafield(namespace:"yem", key:"pula"){ value }
+  variants(first:250){ nodes{ id title sku price requiresComponents selectedOptions{ name value } pula: metafield(namespace:"yem", key:"pula"){ value }
     inventoryItem{ id tracked inventoryLevels(first:1){ nodes{ location{ id } quantities(names:["available","committed"]){ name quantity } } } } } }
 } } } }`;
 
@@ -68,14 +72,20 @@ function stan(v) {
   const pula = Number.isFinite(pm) ? pm : dostepne + zarezerwowane; // brak pola: terminy.js uzupełni przy najbliższym przebiegu
   return { dostepne, zarezerwowane, pula, kupione: Math.max(0, pula - dostepne), lok: lv && lv.location.id };
 }
-const opisStanu = v => {
+const opisStanu = (v, wspolnaPula = false) => {
   const s = stan(v);
+  if (wspolnaPula) {
+    if (!s?.lok) return 'brak śledzonego stanu połówek';
+    const nieodebrane = s.zarezerwowane ? ` · nieodebrane ${s.zarezerwowane}` : '';
+    return `pula ${s.pula} połówek · kupione ${s.kupione}${nieodebrane} · zostało ${s.dostepne} połówek (lub ${Math.floor(s.dostepne / 2)} całych)`;
+  }
   if (!s) return 'bez limitu (nieśledzony – terminy.js ustawi 999)';
   return `pula ${s.pula}${s.pula === BEZ_LIMITU ? ' (bez limitu)' : ''} · kupione ${s.kupione} · zostało ${s.dostepne}` + (s.zarezerwowane ? ` (nieodebrane ${s.zarezerwowane})` : '');
 };
 // Jak produkt jest sprzedawany (z pól produktu): pula dnia albo porcje od godziny; bez limitu = 999 i wszystko od otwarcia.
 const pola = p => {
-  const pula = (p.sztukDzien && p.sztukDzien.value) ? p.sztukDzien.value + ' szt./dzień' : 'bez limitu (999)';
+  let pula = p.sztukDzien?.value ? p.sztukDzien.value + ' szt./dzień' : 'bez limitu (999)';
+  if (p.pulaPolowek) pula = p.pulaPolowek.value + ' połówek/dzień (wspólna pula)';
   if (p.daty && p.daty.value) return `konkretne dni: ${p.daty.value} | pula: ${pula} | zamówienia do: ${(p.zamowieniaDo && p.zamowieniaDo.value) || '–'}`;
   const godz = (p.godziny && p.godziny.value) ? p.godziny.value : `godziny sklepu (${DOMYSLNE_GODZINY})`;
   const ilosc = (p.porcje && p.porcje.value) ? `porcje od godziny: ${p.porcje.value} (pula dnia = suma porcji)` : `cała pula od otwarcia: ${pula}`;
@@ -85,9 +95,11 @@ const terminowe = p => p.variants.nodes.filter(v => /^ODB-\d{8}/.test(v.sku || '
 
 function pokaz(p) {
   console.log(`\n# ${p.title}\n  ${pola(p)}`);
-  const w = terminowe(p);
+  const wspolnaPula = Boolean(p.pulaPolowek);
+  const w = terminowe(p).filter(v => !wspolnaPula || v.sku.endsWith('/pol'));
   if (!w.length) console.log('  brak terminów w kalendarzu (np. ten dzień tygodnia nie jest w oknie 3 dni)');
-  for (const v of w) console.log(`  ${v.title.padEnd(26)} ${opisStanu(v)}`);
+  for (const v of w) console.log(`  ${v.title.padEnd(26)} ${opisStanu(v, wspolnaPula)}`);
+  if (wspolnaPula) return;
   // Dzień z porcjami: suma dnia (osobno dla każdej wersji)
   const dni = new Map();
   for (const v of w) { const m = v.sku.match(/^ODB-(\d{8})-P\d\d(\/.*)?$/); const s = stan(v); if (!m || !s) continue;
@@ -95,7 +107,12 @@ function pokaz(p) {
   for (const [k, x] of dni) console.log(`  ${(k.slice(6, 8) + '.' + k.slice(4, 6) + ' razem' + (k.slice(8) ? ' ' + k.slice(9) : '')).padEnd(26)} pula ${x.pula} · kupione ${x.kupione} · zostało ${x.dostepne}`);
 }
 
-function znajdzProdukt(lista, fraza) {
+function znajdzProdukt(lista, fraza, poUchwycie) {
+  if (poUchwycie) {
+    const produkt = lista.find(p => p.handle === fraza);
+    if (!produkt) throw new Error(`Nie ma aktywnego wypieku z uchwytem „${fraza}”.`);
+    return produkt;
+  }
   // „świąteczny” w nazwie = wersja z oferty świątecznej (te same nazwy są w głównej ofercie)
   const swieta = /(^|\s)swi(at|et)\S*/.test(bezPl(fraza));
   lista = lista.filter(p => swieta ? p.kol.some(k => k.startsWith('swieta')) : p.kol.includes('wypieki') || !lista.some(q => q !== p && q.title === p.title));
@@ -115,16 +132,17 @@ async function main() {
   const { gql } = await require('./polacz.js').polacz();
   let a = process.argv.slice(2);
   const tak = a.includes('--tak'), godziny = a.includes('--godziny');
-  a = a.filter(x => x !== '--tak' && x !== '--godziny');
+  const poUchwycie = a.includes('--handle');
+  a = a.filter(x => !['--tak', '--godziny', '--handle'].includes(x));
   const lista = await produkty(gql);
 
-  if (!a.length) { lista.forEach(pokaz); return; }
+  if (!a.length && !poUchwycie) { lista.forEach(pokaz); return; }
 
   // Podział: [nazwa…] [dzień DD.MM | na-stale] […]
   const iDzien = a.findIndex(x => /^\d{1,2}\.\d{1,2}$/.test(x));
   const iStale = a.indexOf('na-stale');
   const koniecNazwy = [iDzien, iStale].filter(i => i >= 0).sort((x, y) => x - y)[0];
-  const p = znajdzProdukt(lista, a.slice(0, koniecNazwy === undefined ? a.length : koniecNazwy).join(' '));
+  const p = znajdzProdukt(lista, a.slice(0, koniecNazwy).join(' '), poUchwycie);
   if (koniecNazwy === undefined) { pokaz(p); return; }
 
   if (iStale >= 0 && iStale === koniecNazwy) return naStale(gql, p, a.slice(iStale + 1), tak, godziny);
@@ -144,6 +162,10 @@ async function jedenDzien(gql, p, a, tak) {
     else slowaWersji.push(x);
   }
   const wersja = slowaWersji.length ? slug(slowaWersji.join(' ')) : null;
+  const wspolnaPula = Boolean(p.pulaPolowek);
+  if (wspolnaPula && wersja !== null && wersja !== 'pol') {
+    throw new Error('Wspólną pulę podaj w połówkach, pomijając wersję albo wpisując „pół”.');
+  }
   const dzien = `${String(mm).padStart(2, '0')}${String(dd).padStart(2, '0')}`;
   let w = terminowe(p).filter(v => v.sku.slice(8, 12) === dzien);
   if (!w.length) throw new Error(`${p.title}: dnia ${a[0]} nie ma w kalendarzu. Terminy: ${terminowe(p).map(v => v.title).join(', ') || 'brak'}`);
@@ -156,7 +178,13 @@ async function jedenDzien(gql, p, a, tak) {
   } else if (od !== null) throw new Error(`${p.title} nie ma porcji godzinowych – pomiń „od ${od}”.`);
 
   const wersje = [...new Set(w.map(v => (v.sku.split('/')[1] || '')))].filter(Boolean);
-  if (wersje.length) {
+  let caly;
+  if (wspolnaPula) {
+    w = w.filter(v => v.sku.endsWith('/pol'));
+    if (w.length !== 1) throw new Error(`Brak jednoznacznego terminu połówek na ${a[0]}.`);
+    caly = terminowe(p).find(v => v.sku === w[0].sku.replace(/\/pol$/, '/caly'));
+    if (!caly) throw new Error(`Brak terminu całego wypieku na ${a[0]}.`);
+  } else if (wersje.length) {
     if (!wersja) throw new Error(`${p.title} ma wersje – podaj jedną: ${wersje.join(', ')}`);
     // Wersja dokładnie („caly-bez-glutenu”) albo po słowach („pół” pasuje do „pol-z-glutenem”, jeśli tylko jedna taka jest).
     const dokladna = w.filter(v => v.sku.split('/')[1] === wersja);
@@ -168,25 +196,30 @@ async function jedenDzien(gql, p, a, tak) {
   if (w.length !== 1) throw new Error('Wybór nie jest jednoznaczny: ' + w.map(v => v.title).join(', '));
   const v = w[0], s = stan(v);
 
-  console.log(`${p.title} – ${v.title}: ${opisStanu(v)}`);
+  console.log(`${p.title} – ${v.title}: ${opisStanu(v, wspolnaPula)}`);
   if (!zmiana) return;
   if (!s) throw new Error('Ten termin nie ma jeszcze śledzonego stanu – uruchom najpierw automat: gh workflow run terminy.yml -R 777Wojtek777/yem-terminy (lokalnie w YEM: node -r ./_nowy-env.js terminy.js)');
+  if (wspolnaPula && (!s.lok || !v.pula || !caly.pula || v.requiresComponents || !caly.requiresComponents)) {
+    throw new Error('Wspólna pula terminu nie jest jeszcze skonfigurowana.');
+  }
   if (!Number.isInteger(zmiana.n)) throw new Error('Zła liczba.');
   const nowaPula = zmiana.typ === '=' ? zmiana.n : s.pula + zmiana.n;
   const nowe = nowaPula - s.kupione;
   if (nowe < 0) throw new Error(`Kupiono już ${s.kupione} – pula nie może być mniejsza.`);
-  console.log(`Zmiana: pula ${s.pula} → ${nowaPula}, zostało ${s.dostepne} → ${nowe} (kupione ${s.kupione} zostają).`);
+  console.log(`Zmiana${wspolnaPula ? ' w połówkach' : ''}: pula ${s.pula} → ${nowaPula}, zostało ${s.dostepne} → ${nowe} (kupione ${s.kupione} zostają).`);
   if (!tak) { console.log('PODGLĄD – nic nie zmieniono. Żeby zapisać, dodaj --tak.'); return; }
 
   // compareQuantity: jeśli w tej samej chwili ktoś kupił, Shopify odrzuci zapis i nic się nie rozjedzie – wtedy uruchom jeszcze raz.
   const r = (await gql(`mutation($i:InventorySetQuantitiesInput!){ inventorySetQuantities(input:$i){ userErrors{ code message } } }`,
     { i: { name: 'available', reason: 'correction', quantities: [{ inventoryItemId: v.inventoryItem.id, locationId: s.lok, quantity: nowe, compareQuantity: s.dostepne }] } })).inventorySetQuantities;
   if (r.userErrors.length) throw new Error('Shopify odrzucił zmianę (ktoś właśnie kupił – uruchom jeszcze raz): ' + JSON.stringify(r.userErrors));
+  const polaPuli = [{ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(nowaPula) }];
+  if (caly) polaPuli.push({ ...polaPuli[0], ownerId: caly.id, value: String(Math.floor(nowaPula / 2)) });
   const m = (await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{message} } }`,
-    { m: [{ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(nowaPula) }] })).metafieldsSet;
+    { m: polaPuli })).metafieldsSet;
   if (m.userErrors.length) throw new Error(JSON.stringify(m.userErrors));
   const po = (await produkty(gql)).find(x => x.id === p.id).variants.nodes.find(x => x.id === v.id);
-  console.log(`ZAPISANE. Teraz: ${opisStanu(po)}`);
+  console.log(`ZAPISANE. Teraz: ${opisStanu(po, wspolnaPula)}`);
 }
 
 // Cena wersji we WSZYSTKICH jej terminach (nowe terminy biorą cenę z istniejących, więc zmiana w jednym wariancie nie wystarczy).
@@ -217,8 +250,10 @@ async function naStale(gql, p, a, tak, godziny) {
   const [pole, ...reszta] = a;
   if (pole === 'cena') return cena(gql, p, reszta, tak);
   const wartosc = reszta.join(' ').trim();
+  const wspolnaPula = Boolean(p.pulaPolowek);
   let klucz, typ, nowa;
   if (pole === 'porcje') {
+    if (wspolnaPula) throw new Error('Wspólna pula w połówkach obowiązuje na cały dzień. Użyj „sztuk N”.');
     klucz = 'porcje'; typ = 'single_line_text_field';
     if (wartosc && wartosc !== 'brak') porcjeZTekstu(wartosc); // rzuca, jeśli zapis jest zły
     nowa = wartosc === 'brak' ? '' : wartosc;
@@ -227,7 +262,8 @@ async function naStale(gql, p, a, tak, godziny) {
     if (!godziny && klucze((p.porcje && p.porcje.value) || '') !== klucze(nowa))
       throw new Error('Zmieniają się godziny porcji (albo dni). Pani zmienia tylko liczby; nowe godziny od pani wpisz z --godziny.');
   } else if (pole === 'sztuk') {
-    klucz = 'sztuk_na_dzien'; typ = 'number_integer';
+    klucz = wspolnaPula ? 'pula_polowek' : 'sztuk_na_dzien'; typ = 'number_integer';
+    if (wspolnaPula && !/^\d+$/.test(wartosc)) throw new Error('Podaj liczbę połówek na dzień.');
     if (wartosc !== 'brak' && !/^\d+$/.test(wartosc)) throw new Error('Podaj liczbę albo „brak” (bez limitu = 999).');
     nowa = wartosc === 'brak' ? '' : wartosc;
   } else if (pole === 'godziny') {
@@ -238,7 +274,7 @@ async function naStale(gql, p, a, tak, godziny) {
   } else throw new Error('Na stałe: „porcje …”, „sztuk N|brak”, „cena [wersja] 129,00” albo „godziny … --godziny”.');
   if (p.daty && p.daty.value && klucz === 'porcje') throw new Error(`${p.title} to oferta na konkretne dni – porcji nie ma, użyj „sztuk”.`);
 
-  const pk = { porcje: 'porcje', sztuk_na_dzien: 'sztukDzien', godziny_odbioru: 'godziny' }[klucz];
+  const pk = { porcje: 'porcje', sztuk_na_dzien: 'sztukDzien', pula_polowek: 'pulaPolowek', godziny_odbioru: 'godziny' }[klucz];
   const stara = p[pk];
   console.log(`${p.title}\n  ${klucz}: „${(stara && stara.value) || ''}” → „${nowa}”`);
 
@@ -252,9 +288,10 @@ async function naStale(gql, p, a, tak, godziny) {
   const znikna = terminowe(p).filter(v => !chceSku.has(v.sku));
   const dojda = [...chceSku].filter(s => !terminowe(p).some(v => v.sku === s));
   if (dojda.length) console.log('  Dojdą terminy: ' + dojda.join(', '));
-  if (znikna.length) console.log('  Znikną terminy: ' + znikna.map(v => `${v.title} (${opisStanu(v)})`).join(', '));
+  const sledzone = wspolnaPula ? znikna.filter(v => v.sku.endsWith('/pol')) : znikna;
+  if (znikna.length) console.log('  Znikną terminy: ' + znikna.map(v => sledzone.includes(v) ? `${v.title} (${opisStanu(v, wspolnaPula)})` : v.title).join(', '));
   console.log('  Istniejące dni zachowują swoje pule (zmiana jednego dnia: node ilosci.js "<nazwa>" DD.MM = N); nowa wartość działa od kolejnych dni.');
-  const zRezerwacja = znikna.filter(v => stan(v) && stan(v).kupione > 0);
+  const zRezerwacja = sledzone.filter(v => stan(v) && stan(v).kupione > 0);
   if (zRezerwacja.length) throw new Error('STOP: znikłyby terminy z rezerwacjami: ' + zRezerwacja.map(v => v.title).join(', ') + '. Nic nie zmieniono.');
   if (!tak) { console.log('PODGLĄD – nic nie zmieniono. Żeby zapisać, dodaj --tak.'); return; }
 

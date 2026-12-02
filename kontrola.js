@@ -10,7 +10,7 @@
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
 */
 try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
-const { terminyProduktu, oknoRezerwacji } = require('./terminy.js');
+const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek } = require('./terminy.js');
 const OPCJA = 'Odbiór';
 const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
 const slug = t => String(t).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -21,6 +21,7 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
   porcje: metafield(namespace:"yem", key:"porcje"){ value }
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
+  pulaPolowek: metafield(namespace:"yem", key:"pula_polowek"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
   wysylka: metafield(namespace:"yem", key:"wysylka"){ value }
   variants(first:250){ nodes{ sku title price inventoryQuantity inventoryPolicy selectedOptions{ name value }
@@ -51,8 +52,24 @@ async function kontrola(gql, log = console.log) {
     const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
     const wersje = [...new Set(W.map(wersjaV))];
     const { chce } = terminyProduktu(p, okno, +d0, () => {});
+    const wspolnaPula = p.pulaPolowek?.value != null;
     const oczek = new Map();
-    for (const [s, t] of chce) for (const w of wersje) oczek.set(w ? s + '/' + slug(w) : s, t);
+    for (const [s, t] of chce) for (const w of wersje) {
+      oczek.set(w ? s + '/' + slug(w) : s, wspolnaPula && slug(w) === 'caly' ? { ...t, ile: Math.floor(t.ile / 2) } : t);
+    }
+    if (wspolnaPula) {
+      if (p.porcje?.value || p.daty?.value || !/^\d+$/.test(p.pulaPolowek.value)) e.push('wspólna pula wymaga dziennych terminów bez porcji');
+      if (wersje.length !== 2 || !wersje.every(w => ['caly', 'pol'].includes(slug(w)))) e.push('wspólna pula wymaga rozmiarów cały i pół');
+      const warianty = await wariantyPolowek(gql, p.id);
+      for (const s of chce.keys()) {
+        const caly = warianty.get(s + '/caly'), pol = warianty.get(s + '/pol');
+        if (!caly || !pol || !caly.requiresComponents || pol.requiresComponents || !powiazaniePolowek(caly, pol)) {
+          e.push(`${s}: brak wspólnego stanu (cały musi zużywać dwie połówki)`);
+          continue;
+        }
+        if (Number(caly.pula?.value) !== Math.floor(Number(pol.pula?.value) / 2)) e.push(`${s}: pule całego i połówki są niespójne`);
+      }
+    }
     const sa = new Set(W.map(v => v.sku));
     const brak = [...oczek.keys()].filter(s => !sa.has(s));
     // Nadmiar dozwolony tylko jako „uśpiona” wersja: jedyny wariant wersji bez terminów, ze stanem 0.

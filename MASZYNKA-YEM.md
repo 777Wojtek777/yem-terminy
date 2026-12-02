@@ -89,7 +89,7 @@ Po każdej zmianie: `node YEM\kontrola.js` (0 błędów).
 
 - `node YEM\terminy.js` bez `-r ./_nowy-env.js` łączy się ze **starym** sklepem (`.env.shopify`). `ilosci.js` i `kontrola.js` same biorą nowy.
 - Alergeny i skład można podać na wariancie. Przy braku pola na wariancie motyw korzysta z danych produktu. Uzupełnij pola na wariantach danej wersji, gdy jej alergeny lub skład różnią się od danych produktu.
-- Pula jest na wersję, nie wspólna dla wersji (np. 21 cały i 21 pół). Wspólna pula dla wersji wymagałaby zmiany logiki.
+- Domyślnie każda wersja ma osobną pulę. Dla produktów z dzienną wspólną pulą `yem.pula_polowek` liczba jest podana w połówkach. Shopify liczy całe pierniki jako zestawy dwóch połówek z tego samego dnia, więc oba rozmiary korzystają z jednego stanu.
 - Łańcuch w chmurze: każdy przebieg czeka do pełnej godziny (+5 min) i uruchamia kolejny; cron (:07, :37) tylko wznawia przerwany łańcuch. Sekrety: `SHOPIFY_STORE`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` w ustawieniach repo.
 - Zamówienie dla pani: pozycja = produkt, wariant („03.12 (cz) gotowe od 11:00 / pół”), ilość, cena, właściwości „Odbiór” i „Miejsce odbioru”.
 - Pliki pomocnicze: `definicje.js` (opisy pól w adminie). Komendy: sekcja 9 „Obsługa krok po kroku”.
@@ -104,6 +104,7 @@ Komendy `ilosci.js` i `kontrola.js` uruchamiaj w folderze `eko mag`. Nazwa wypie
 - `node YEM\ilosci.js "sernik waniliowy" 23.12 pół bez glutenu = 21 --tak` – pula wersji
 - Dzień musi być w kalendarzu: okno 3 dni bez niedziel albo daty świąteczne (`daty_odbioru`). Inaczej błąd z listą dostępnych terminów.
 - Gdy dzień ma porcje, trzeba podać `od GG`. Gdy produkt ma wersje, trzeba podać wersję. Kupiono więcej niż nowa pula = błąd.
+- Przy wspólnej puli podaj liczbę połówek, bez wyboru wersji: `node YEM\ilosci.js --handle piernik-staropolski 05.12 = 6 --tak`.
 
 **b) Na stałe** (pole produktu; działa od nowych dni, istniejące dni zachowują pule):
 - `node YEM\ilosci.js "drożdżówka z malinami" na-stale sztuk 30 --tak` – pula dnia; `sztuk brak` = 999 (przy porcjach pole sztuk jest ignorowane)
