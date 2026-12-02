@@ -38,6 +38,7 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 - Bez limitu = **999** na termin (śledzone, pani widzi liczbę i może ją zmniejszyć). Nigdy 0 – 0 = wyprzedane.
 - Bez porcji: **cała pula dnia dostępna od otwarcia** (od pierwszej godziny odbioru).
 - Z porcjami: od każdej godziny dochodzi kolejna porcja; klient odbierający o 13:00 bierze ze wszystkich porcji gotowych do 13:00, o 9:00 – tylko z porcji od 9. Pula dnia = suma porcji. Przy płatności sztuki schodzą najpierw z najpóźniejszej porcji, która pasuje (wczesne zostają dla wczesnych odbiorów).
+- Jeśli wszystkie porcje zaplanowane na dzień wypadają po ostatniej godzinie odbioru, ten dzień jest niedostępny. Automat szuka najbliższego dostępnego dnia, jeśli w całym oknie nie ma terminu.
 - Kilka wypieków w jednej rezerwacji: kalendarz pokazuje tylko dni i godziny **wspólne** dla wszystkich i tylko tam, gdzie każdego wystarcza („najsłabsze ogniwo”). Oferta na konkretne dni (święta) pasuje do każdej godziny tego dnia.
 - Okno: 3 dni od dziś bez niedziel; dziś tylko godziny, które jeszcze nie minęły; bez godziny granicznej. Wypiek bez żadnego dnia w oknie (np. finansjerki tylko pt/sb) dostaje swój najbliższy dzień.
 

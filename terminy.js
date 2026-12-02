@@ -180,11 +180,13 @@ function terminyProduktu(p, okno, dzisNr, log) {
     const gd = godziny[d.dt] || [];
     if (!gd.length || Math.max(...gd) < d.odGodz) return false; // tego dnia nie odbieramy albo dziś już po godzinach
     const ost = Math.max(...gd);
-    const lista = (porcjeDnia(porcje, d.dt) || []).filter(([h, n]) => {
+    const zaplanowane = porcjeDnia(porcje, d.dt);
+    const lista = (zaplanowane || []).filter(([h]) => {
       if (h > ost) { log(`${p.title}: porcja od ${h}:00 w ${DNI[d.dt]} jest po ostatniej godzinie odbioru (${ost}:00) – pomijam`); return false; }
       return true;
     });
-    if (lista.length) {
+    if (zaplanowane?.length) {
+      if (!lista.length) return false;
       for (const [h, n] of lista) chce.set(skuPorcji(d, h), { nazwa: nazwaPorcji(d, h), ile: n });
       opisy.add('porcje');
     } else {
