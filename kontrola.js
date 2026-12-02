@@ -34,7 +34,10 @@ async function kontrola(gql, log = console.log) {
   for (const k of KOLEKCJE) for (let po = null; ;) {
     const c = (await gql(Q, { k, po })).collectionByHandle;
     if (!c) break;
-    for (const p of c.products.nodes) produkty.set(p.id, p);
+    for (const p of c.products.nodes) {
+      const ofertaGlowna = k === 'wypieki' && (produkty.get(p.id)?.ofertaGlowna ?? true);
+      produkty.set(p.id, { ...p, ofertaGlowna });
+    }
     if (!c.products.pageInfo.hasNextPage) break;
     po = c.products.pageInfo.endCursor;
   }

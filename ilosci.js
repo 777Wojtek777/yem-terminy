@@ -279,7 +279,7 @@ async function naStale(gql, p, a, tak, godziny) {
   console.log(`${p.title}\n  ${klucz}: „${(stara && stara.value) || ''}” → „${nowa}”`);
 
   // Co automat terminów zrobi z dniami, które już są w kalendarzu:
-  const kopia = { ...p, [pk]: nowa ? { value: nowa } : null };
+  const kopia = { ...p, ofertaGlowna: p.kol.length === 1 && p.kol[0] === 'wypieki', [pk]: nowa ? { value: nowa } : null };
   const okno = oknoRezerwacji();
   const t = new Date(); const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(t).replace(/-/g, '');
   const { chce } = terminyProduktu(kopia, okno, +d, () => {});
