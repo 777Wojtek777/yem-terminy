@@ -242,25 +242,28 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     const opcja = p.options.find(o => o.name === OPCJA);
     const zm = { dodane: 0, usuniete: 0, sledzenie: 0 };
 
-    // Produkt bez opcji „Odbiór” (świeżo dodany z jednym wariantem): zamień go na pierwszy termin.
+    // Produkt bez opcji „Odbiór” (świeżo dodany: jeden wariant albo same wersje, np. Rozmiar × Wersja):
+    // dokładamy opcję „Odbiór” (pierwsza pozycja) z pierwszym terminem – każdy istniejący wariant (wersja) dostaje ten termin,
+    // SKU terminu, śledzony stan = pula terminu i pole yem.pula. Kolejne terminy × wersje dokłada dalsza część.
     if (!opcja) {
       const pierwszy = [...chce.entries()][0];
       if (!pierwszy) return `${p.title}: brak terminów (${opis}), pomijam`;
-      if (warianty.length > 1 || p.options.length > 1 || p.options[0].name !== 'Title') {
-        return `${p.title}: ma inne opcje (${p.options.map(o => o.name).join(', ')}) – nie ruszam, popraw ręcznie`;
-      }
-      const [s, t] = pierwszy, v = warianty[0];
+      const [s, t] = pierwszy;
+      const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title');
+      const skuV = v => { const k = wersjaV(v).map(o => o.value).join(' / '); return k ? s + '/' + slug(k) : s; };
       if (!proba) {
         const r = (await gql(`mutation($id:ID!,$o:[OptionCreateInput!]!){ productOptionsCreate(productId:$id, options:$o, variantStrategy:LEAVE_AS_IS){ userErrors{message} } }`,
-          { id: p.id, o: [{ name: OPCJA, values: [{ name: t.nazwa }] }] })).productOptionsCreate;
+          { id: p.id, o: [{ name: OPCJA, position: 1, values: [{ name: t.nazwa }] }] })).productOptionsCreate;
         if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
         const u = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
-          { p: p.id, v: [{ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: true, requiresShipping: false }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }] }] })).productVariantsBulkUpdate;
+          { p: p.id, v: warianty.map(v => ({ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: skuV(v), tracked: true, requiresShipping: false }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }] })) })).productVariantsBulkUpdate;
         if (u.userErrors.length) throw new Error(JSON.stringify(u.userErrors));
-        await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
+        for (const v of warianty) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
       }
-      warianty = [{ ...v, sku: s, title: t.nazwa, inventoryItem: { ...v.inventoryItem, tracked: true }, pula: { value: String(t.ile) } }];
-      zm.dodane++;
+      warianty = warianty.map(v => ({ ...v, sku: skuV(v), title: [t.nazwa, ...wersjaV(v).map(o => o.value)].join(' / '),
+        selectedOptions: [{ name: OPCJA, value: t.nazwa }, ...wersjaV(v)], inventoryQuantity: t.ile,
+        inventoryItem: { ...v.inventoryItem, tracked: true }, pula: { value: String(t.ile) } }));
+      zm.dodane += warianty.length;
     }
 
     // Inne opcje (np. „Rozmiar”: cały / pół): każdy termin × każda wersja; cena wersji z jej istniejącego wariantu.
@@ -285,7 +288,11 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       if (chce.has(v.sku) || !v.selectedOptions) continue;
       const odb = v.selectedOptions.find(o => o.name === OPCJA);
       const s = odb && poKombinacji.get(kombinacja(odb.value, v.selectedOptions.filter(o => o.name !== OPCJA && o.name !== 'Title')));
-      if (s) { poprawSku.push({ id: v.id, inventoryItem: { sku: s } }); v.sku = s; }
+      if (!s) continue;
+      // Wariant dodany ręcznie w adminie (nowa wersja, bez SKU terminu i pola yem.pula): dostaje pulę terminu, a nie stan 0 z adminu.
+      if (!/^ODB-/.test(v.sku || '') && (!v.pula || v.pula.value == null)) v.nowy = true;
+      poprawSku.push(v.nowy ? { id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: true, requiresShipping: false } } : { id: v.id, inventoryItem: { sku: s } });
+      v.sku = s; if (v.nowy) v.inventoryItem = { ...v.inventoryItem, tracked: true };
     }
     if (poprawSku.length && !proba) {
       const r = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
@@ -317,7 +324,11 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     for (const v of warianty) {
       const t = chce.get(v.sku);
       if (!t || !v.inventoryItem) continue;
-      if (!v.inventoryItem.tracked) {
+      if (v.nowy) {
+        if (!proba) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
+        pulaWariantow.push({ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) });
+        zm.sledzenie++;
+      } else if (!v.inventoryItem.tracked) {
         if (!proba) { await sledz(gql, v.inventoryItem.id, true); await ustawStan(gql, v.inventoryItem.id, lok, t.ile); }
         pulaWariantow.push({ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) });
         zm.sledzenie++;

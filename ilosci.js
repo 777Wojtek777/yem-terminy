@@ -1,0 +1,270 @@
+﻿/*
+  Ilości wypieków – zmiana na prośbę pani (dla AI / Wojtka). Sklep: .env.shopify-nowy. Zaczątek apki „Ilości YEM”.
+
+  Jak to działa w sklepie (terminy liczy terminy.js, ten skrypt tylko czyta i zmienia ilości):
+  - Każdy termin odbioru to osobny wariant produktu ze swoim stanem magazynowym:
+      ODB-20261202          – cały dzień (pula dnia z pola „sztuk_na_dzien”; pole puste = bez limitu = 999),
+      ODB-20261202-P11      – porcja gotowa od 11:00 (z pola „porcje”, np. „9=12; 11=12; 13=12”),
+      …/caly, …/pol         – to samo osobno dla każdej wersji (cały / pół) – każda wersja ma własną pulę.
+  - Klient odbierający o 13:00 może brać z porcji od 9, 11 i 13 (sumują się), wcześniejsza godzina widzi tylko wcześniejsze porcje.
+    Na dziś klient kupuje do ostatniej godziny odbioru (godzina, która minęła, znika z kalendarza).
+  - Przy każdym terminie: pula = ile ustawiono (pole wariantu yem.pula), kupione = pula − zostało,
+    zostało = ile jeszcze można kupić (stan „available”), nieodebrane = kupione, jeszcze niewydane (stan „committed”).
+    Zamówienie zdejmuje „zostało” samo (Shopify). 999 = bez limitu.
+  - terminy.js (co godzinę) dokłada nowe dni z pól produktu i NIE zmienia pul dni, które już są.
+    Dlatego: zmiana na jeden dzień = pula tego terminu; zmiana na stałe = pole produktu (działa na kolejne dni).
+  - Pani zmienia tylko liczby. Godziny porcji są takie, jakie podała; nowe godziny (gdy pani je poda) wpisuje AI z --godziny.
+
+  Użycie (bez --tak tylko pokazuje, co zrobi):
+    node ilosci.js                                    lista wszystkich wypieków i terminów (pula, kupione, zostało)
+    node ilosci.js cynamon                            jeden wypiek (fragment nazwy; „świąteczny” = wersja z oferty świątecznej, np. pierniki)
+    node ilosci.js cynamon 02.12 od 11 = 20 --tak     porcja od 11:00 dnia 02.12: pula = 20 (zostało = 20 − kupione)
+    node ilosci.js cynamon 02.12 od 11 +5 --tak       pula +5 (albo -3)
+    node ilosci.js piernik staropolski 03.12 pół = 4 --tak     wersja: cały / pół
+    node ilosci.js sernik waniliowy 23.12 pół bez glutenu = 3 --tak   wersja z kilku opcji (Rozmiar + Wersja)
+    node ilosci.js miodownik na-stale cena pół 159,00 --tak    cena wersji we wszystkich jej terminach (bez wersji: cena produktu)
+    node ilosci.js cynamon na-stale porcje "9=24; 11=12" --tak  liczby porcji na kolejne dni (godziny bez zmian)
+    node ilosci.js cynamon na-stale porcje "pn 15=12; wt-pt 9=12, 11=12" --godziny --tak   nowe godziny (gdy pani je poda)
+    node ilosci.js drożdżówka z malinami na-stale sztuk 30 --tak  pole „sztuk_na_dzien” (albo: sztuk brak = bez limitu, 999)
+    node ilosci.js cynamonki na-stale godziny "pn 15-18; wt-pt 9-18; sb 10-12" --godziny --tak   pole „godziny_odbioru” (gdy pani poda)
+*/
+try { require('./_nowy-env.js'); } catch (e) { /* w GitHub Actions dane sklepu są w zmiennych środowiska */ }
+const { porcjeZTekstu, godzinyZTekstu, terminyProduktu, oknoRezerwacji, BEZ_LIMITU, DOMYSLNE_GODZINY } = require('./terminy.js');
+
+const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
+const bezPl = t => String(t).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[̀-ͯ]/g, '');
+const slug = t => bezPl(t).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
+  id title status
+  options{ name }
+  godziny: metafield(namespace:"yem", key:"godziny_odbioru"){ value }
+  porcje: metafield(namespace:"yem", key:"porcje"){ value }
+  daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
+  sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
+  zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
+  variants(first:250){ nodes{ id title sku price selectedOptions{ name value } pula: metafield(namespace:"yem", key:"pula"){ value }
+    inventoryItem{ id tracked inventoryLevels(first:1){ nodes{ location{ id } quantities(names:["available","committed"]){ name quantity } } } } } }
+} } } }`;
+
+async function produkty(gql) {
+  const wynik = new Map();
+  for (const k of KOLEKCJE) for (let po = null; ;) {
+    const c = (await gql(Q, { k, po })).collectionByHandle;
+    if (!c) break;
+    for (const p of c.products.nodes) if (p.status === 'ACTIVE') { const x = wynik.get(p.id) || { ...p, kol: [] }; x.kol.push(k); wynik.set(p.id, x); }
+    if (!c.products.pageInfo.hasNextPage) break;
+    po = c.products.pageInfo.endCursor;
+  }
+  return [...wynik.values()];
+}
+
+function stan(v) {
+  if (!v.inventoryItem || !v.inventoryItem.tracked) return null;
+  const lv = v.inventoryItem.inventoryLevels.nodes[0];
+  const q = n => (lv ? (lv.quantities.find(x => x.name === n) || {}).quantity : 0) || 0;
+  const dostepne = q('available'), zarezerwowane = q('committed');
+  const pm = v.pula && v.pula.value != null ? parseInt(v.pula.value, 10) : NaN;
+  const pula = Number.isFinite(pm) ? pm : dostepne + zarezerwowane; // brak pola: terminy.js uzupełni przy najbliższym przebiegu
+  return { dostepne, zarezerwowane, pula, kupione: Math.max(0, pula - dostepne), lok: lv && lv.location.id };
+}
+const opisStanu = v => {
+  const s = stan(v);
+  if (!s) return 'bez limitu (nieśledzony – terminy.js ustawi 999)';
+  return `pula ${s.pula}${s.pula === BEZ_LIMITU ? ' (bez limitu)' : ''} · kupione ${s.kupione} · zostało ${s.dostepne}` + (s.zarezerwowane ? ` (nieodebrane ${s.zarezerwowane})` : '');
+};
+// Jak produkt jest sprzedawany (z pól produktu): pula dnia albo porcje od godziny; bez limitu = 999 i wszystko od otwarcia.
+const pola = p => {
+  const pula = (p.sztukDzien && p.sztukDzien.value) ? p.sztukDzien.value + ' szt./dzień' : 'bez limitu (999)';
+  if (p.daty && p.daty.value) return `konkretne dni: ${p.daty.value} | pula: ${pula} | zamówienia do: ${(p.zamowieniaDo && p.zamowieniaDo.value) || '–'}`;
+  const godz = (p.godziny && p.godziny.value) ? p.godziny.value : `godziny sklepu (${DOMYSLNE_GODZINY})`;
+  const ilosc = (p.porcje && p.porcje.value) ? `porcje od godziny: ${p.porcje.value} (pula dnia = suma porcji)` : `cała pula od otwarcia: ${pula}`;
+  return `odbiór: ${godz} | ${ilosc}`;
+};
+const terminowe = p => p.variants.nodes.filter(v => /^ODB-\d{8}/.test(v.sku || ''));
+
+function pokaz(p) {
+  console.log(`\n# ${p.title}\n  ${pola(p)}`);
+  const w = terminowe(p);
+  if (!w.length) console.log('  brak terminów w kalendarzu (np. ten dzień tygodnia nie jest w oknie 3 dni)');
+  for (const v of w) console.log(`  ${v.title.padEnd(26)} ${opisStanu(v)}`);
+  // Dzień z porcjami: suma dnia (osobno dla każdej wersji)
+  const dni = new Map();
+  for (const v of w) { const m = v.sku.match(/^ODB-(\d{8})-P\d\d(\/.*)?$/); const s = stan(v); if (!m || !s) continue;
+    const k = m[1] + (m[2] || ''); const x = dni.get(k) || { pula: 0, kupione: 0, dostepne: 0 }; x.pula += s.pula; x.kupione += s.kupione; x.dostepne += s.dostepne; dni.set(k, x); }
+  for (const [k, x] of dni) console.log(`  ${(k.slice(6, 8) + '.' + k.slice(4, 6) + ' razem' + (k.slice(8) ? ' ' + k.slice(9) : '')).padEnd(26)} pula ${x.pula} · kupione ${x.kupione} · zostało ${x.dostepne}`);
+}
+
+function znajdzProdukt(lista, fraza) {
+  // „świąteczny” w nazwie = wersja z oferty świątecznej (te same nazwy są w głównej ofercie)
+  const swieta = /(^|\s)swi(at|et)\S*/.test(bezPl(fraza));
+  lista = lista.filter(p => swieta ? p.kol.some(k => k.startsWith('swieta')) : p.kol.includes('wypieki') || !lista.some(q => q !== p && q.title === p.title));
+  const f = bezPl(fraza).replace(/(^|\s)swi(at|et)\S*/g, ' ').replace(/\s+/g, ' ').trim();
+  const slowa = f.split(/\s+/).filter(Boolean);
+  const pasuja = lista.filter(p => slowa.every(s => bezPl(p.title).includes(s)));
+  const dokladny = pasuja.filter(p => bezPl(p.title) === f);
+  if (dokladny.length === 1) return dokladny[0];
+  if (pasuja.length === 1) return pasuja[0];
+  const odPoczatku = pasuja.filter(p => bezPl(p.title).startsWith(f));
+  if (odPoczatku.length === 1) return odPoczatku[0];
+  throw new Error(pasuja.length ? `„${fraza}” pasuje do kilku wypieków – doprecyzuj:\n  ` + pasuja.map(p => p.title).join('\n  ')
+    : `Nie ma aktywnego wypieku „${fraza}”.`);
+}
+
+async function main() {
+  const { gql } = await require('./polacz.js').polacz();
+  let a = process.argv.slice(2);
+  const tak = a.includes('--tak'), godziny = a.includes('--godziny');
+  a = a.filter(x => x !== '--tak' && x !== '--godziny');
+  const lista = await produkty(gql);
+
+  if (!a.length) { lista.forEach(pokaz); return; }
+
+  // Podział: [nazwa…] [dzień DD.MM | na-stale] […]
+  const iDzien = a.findIndex(x => /^\d{1,2}\.\d{1,2}$/.test(x));
+  const iStale = a.indexOf('na-stale');
+  const koniecNazwy = [iDzien, iStale].filter(i => i >= 0).sort((x, y) => x - y)[0];
+  const p = znajdzProdukt(lista, a.slice(0, koniecNazwy === undefined ? a.length : koniecNazwy).join(' '));
+  if (koniecNazwy === undefined) { pokaz(p); return; }
+
+  if (iStale >= 0 && iStale === koniecNazwy) return naStale(gql, p, a.slice(iStale + 1), tak, godziny);
+  return jedenDzien(gql, p, a.slice(iDzien), tak);
+}
+
+async function jedenDzien(gql, p, a, tak) {
+  // a: ["02.12", ("od","11")?, ("cały"|"pół")?, ("=" N | "+N" | "-N")]
+  const [dd, mm] = a[0].split('.').map(Number);
+  let i = 1, od = null, zmiana = null; const slowaWersji = [];
+  for (; i < a.length; i++) {
+    const x = a[i];
+    if (x === 'od') od = +a[++i];
+    else if (x === '=') zmiana = { typ: '=', n: +a[++i] };
+    else if (/^=\d+$/.test(x)) zmiana = { typ: '=', n: +x.slice(1) };
+    else if (/^[+-]\d+$/.test(x)) zmiana = { typ: '±', n: +x };
+    else slowaWersji.push(x);
+  }
+  const wersja = slowaWersji.length ? slug(slowaWersji.join(' ')) : null;
+  const dzien = `${String(mm).padStart(2, '0')}${String(dd).padStart(2, '0')}`;
+  let w = terminowe(p).filter(v => v.sku.slice(8, 12) === dzien);
+  if (!w.length) throw new Error(`${p.title}: dnia ${a[0]} nie ma w kalendarzu. Terminy: ${terminowe(p).map(v => v.title).join(', ') || 'brak'}`);
+
+  const porcjeDnia = [...new Set(w.map(v => (v.sku.match(/-P(\d\d)/) || [])[1]).filter(Boolean))];
+  if (porcjeDnia.length) {
+    if (od === null) throw new Error(`${p.title} ${a[0]} ma porcje – podaj „od GG”: ${porcjeDnia.map(h => 'od ' + +h).join(', ')}`);
+    w = w.filter(v => v.sku.includes(`-P${String(od).padStart(2, '0')}`));
+    if (!w.length) throw new Error(`Nie ma porcji od ${od}:00 dnia ${a[0]}. Są: ${porcjeDnia.map(h => 'od ' + +h).join(', ')}`);
+  } else if (od !== null) throw new Error(`${p.title} nie ma porcji godzinowych – pomiń „od ${od}”.`);
+
+  const wersje = [...new Set(w.map(v => (v.sku.split('/')[1] || '')))].filter(Boolean);
+  if (wersje.length) {
+    if (!wersja) throw new Error(`${p.title} ma wersje – podaj jedną: ${wersje.join(', ')}`);
+    // Wersja dokładnie („caly-bez-glutenu”) albo po słowach („pół” pasuje do „pol-z-glutenem”, jeśli tylko jedna taka jest).
+    const dokladna = w.filter(v => v.sku.split('/')[1] === wersja);
+    const slowa = wersja.split('-');
+    w = dokladna.length ? dokladna : w.filter(v => { const cz = (v.sku.split('/')[1] || '').split('-'); return slowa.every(x => cz.includes(x)); });
+    if (!w.length) throw new Error(`Nie ma wersji „${wersja}”. Są: ${wersje.join(', ')}`);
+    if (w.length > 1) throw new Error(`„${slowaWersji.join(' ')}” pasuje do kilku wersji – doprecyzuj: ${[...new Set(w.map(v => v.sku.split('/')[1]))].join(', ')}`);
+  }
+  if (w.length !== 1) throw new Error('Wybór nie jest jednoznaczny: ' + w.map(v => v.title).join(', '));
+  const v = w[0], s = stan(v);
+
+  console.log(`${p.title} – ${v.title}: ${opisStanu(v)}`);
+  if (!zmiana) return;
+  if (!s) throw new Error('Ten termin nie ma jeszcze śledzonego stanu – uruchom najpierw: node terminy.js');
+  if (!Number.isInteger(zmiana.n)) throw new Error('Zła liczba.');
+  const nowaPula = zmiana.typ === '=' ? zmiana.n : s.pula + zmiana.n;
+  const nowe = nowaPula - s.kupione;
+  if (nowe < 0) throw new Error(`Kupiono już ${s.kupione} – pula nie może być mniejsza.`);
+  console.log(`Zmiana: pula ${s.pula} → ${nowaPula}, zostało ${s.dostepne} → ${nowe} (kupione ${s.kupione} zostają).`);
+  if (!tak) { console.log('PODGLĄD – nic nie zmieniono. Żeby zapisać, dodaj --tak.'); return; }
+
+  // compareQuantity: jeśli w tej samej chwili ktoś kupił, Shopify odrzuci zapis i nic się nie rozjedzie – wtedy uruchom jeszcze raz.
+  const r = (await gql(`mutation($i:InventorySetQuantitiesInput!){ inventorySetQuantities(input:$i){ userErrors{ code message } } }`,
+    { i: { name: 'available', reason: 'correction', quantities: [{ inventoryItemId: v.inventoryItem.id, locationId: s.lok, quantity: nowe, compareQuantity: s.dostepne }] } })).inventorySetQuantities;
+  if (r.userErrors.length) throw new Error('Shopify odrzucił zmianę (ktoś właśnie kupił – uruchom jeszcze raz): ' + JSON.stringify(r.userErrors));
+  const m = (await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{message} } }`,
+    { m: [{ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(nowaPula) }] })).metafieldsSet;
+  if (m.userErrors.length) throw new Error(JSON.stringify(m.userErrors));
+  const po = (await produkty(gql)).find(x => x.id === p.id).variants.nodes.find(x => x.id === v.id);
+  console.log(`ZAPISANE. Teraz: ${opisStanu(po)}`);
+}
+
+// Cena wersji we WSZYSTKICH jej terminach (nowe terminy biorą cenę z istniejących, więc zmiana w jednym wariancie nie wystarczy).
+async function cena(gql, p, a, tak) {
+  const kwota = (a[a.length - 1] || '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(kwota)) throw new Error('Na końcu podaj cenę, np. 129,00');
+  const slowa = a.slice(0, -1);
+  const wersjaV = v => v.selectedOptions.filter(o => o.name !== 'Odbiór' && o.name !== 'Title').map(o => o.value).join(' / ');
+  const wersje = [...new Set(p.variants.nodes.map(wersjaV))];
+  let w = wersje;
+  if (wersje.length > 1) {
+    if (!slowa.length) throw new Error(`${p.title} ma wersje – podaj którą: ${wersje.join(', ')}`);
+    const sz = slug(slowa.join(' ')).split('-');
+    w = wersje.filter(x => slug(x) === sz.join('-'));
+    if (!w.length) w = wersje.filter(x => { const cz = slug(x).split('-'); return sz.every(y => cz.includes(y)); });
+    if (w.length !== 1) throw new Error(`„${slowa.join(' ')}” – ${w.length ? 'pasuje do kilku wersji' : 'brak takiej wersji'}: ${wersje.join(', ')}`);
+  }
+  const doZmiany = p.variants.nodes.filter(v => wersjaV(v) === w[0]);
+  console.log(`${p.title}${w[0] ? ' – ' + w[0] : ''}: cena ${[...new Set(doZmiany.map(v => v.price))].join(' / ')} → ${kwota} (${doZmiany.length} terminów)`);
+  if (!tak) { console.log('PODGLĄD – nic nie zmieniono. Żeby zapisać, dodaj --tak.'); return; }
+  const r = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
+    { p: p.id, v: doZmiany.map(v => ({ id: v.id, price: kwota })) })).productVariantsBulkUpdate;
+  if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
+  console.log('ZAPISANE.');
+}
+
+async function naStale(gql, p, a, tak, godziny) {
+  const [pole, ...reszta] = a;
+  if (pole === 'cena') return cena(gql, p, reszta, tak);
+  const wartosc = reszta.join(' ').trim();
+  let klucz, typ, nowa;
+  if (pole === 'porcje') {
+    klucz = 'porcje'; typ = 'single_line_text_field';
+    if (wartosc && wartosc !== 'brak') porcjeZTekstu(wartosc); // rzuca, jeśli zapis jest zły
+    nowa = wartosc === 'brak' ? '' : wartosc;
+    // Bez --godziny zmieniają się tylko liczby: dni i godziny porcji muszą zostać takie same.
+    const klucze = t => { if (!t) return '[]'; const x = porcjeZTekstu(t); return JSON.stringify([(x.wszystkie || []).map(([h]) => h), Object.keys(x.dni).sort().map(d => [d, x.dni[d].map(([h]) => h)])]); };
+    if (!godziny && klucze((p.porcje && p.porcje.value) || '') !== klucze(nowa))
+      throw new Error('Zmieniają się godziny porcji (albo dni). Pani zmienia tylko liczby; nowe godziny od pani wpisz z --godziny.');
+  } else if (pole === 'sztuk') {
+    klucz = 'sztuk_na_dzien'; typ = 'number_integer';
+    if (wartosc !== 'brak' && !/^\d+$/.test(wartosc)) throw new Error('Podaj liczbę albo „brak” (bez limitu = 999).');
+    nowa = wartosc === 'brak' ? '' : wartosc;
+  } else if (pole === 'godziny') {
+    klucz = 'godziny_odbioru'; typ = 'single_line_text_field';
+    if (!godziny) throw new Error('Godziny odbioru zmienia tylko AI, gdy pani je poda – dodaj --godziny.');
+    if (wartosc && wartosc !== 'brak') godzinyZTekstu(wartosc); // rzuca, jeśli zapis jest zły
+    nowa = wartosc === 'brak' ? '' : wartosc;
+  } else throw new Error('Na stałe: „porcje …”, „sztuk N|brak”, „cena [wersja] 129,00” albo „godziny … --godziny”.');
+  if (p.daty && p.daty.value && klucz === 'porcje') throw new Error(`${p.title} to oferta na konkretne dni – porcji nie ma, użyj „sztuk”.`);
+
+  const pk = { porcje: 'porcje', sztuk_na_dzien: 'sztukDzien', godziny_odbioru: 'godziny' }[klucz];
+  const stara = p[pk];
+  console.log(`${p.title}\n  ${klucz}: „${(stara && stara.value) || ''}” → „${nowa}”`);
+
+  // Co automat terminów zrobi z dniami, które już są w kalendarzu:
+  const kopia = { ...p, [pk]: nowa ? { value: nowa } : null };
+  const okno = oknoRezerwacji();
+  const t = new Date(); const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(t).replace(/-/g, '');
+  const { chce } = terminyProduktu(kopia, okno, +d, () => {});
+  const wersje = [...new Set(terminowe(p).map(v => v.sku.split('/')[1] || ''))];
+  const chceSku = new Set([...chce.keys()].flatMap(s => wersje.map(w => w ? s + '/' + w : s)));
+  const znikna = terminowe(p).filter(v => !chceSku.has(v.sku));
+  const dojda = [...chceSku].filter(s => !terminowe(p).some(v => v.sku === s));
+  if (dojda.length) console.log('  Dojdą terminy: ' + dojda.join(', '));
+  if (znikna.length) console.log('  Znikną terminy: ' + znikna.map(v => `${v.title} (${opisStanu(v)})`).join(', '));
+  console.log('  Istniejące dni zachowują swoje pule (zmiana jednego dnia: node ilosci.js "<nazwa>" DD.MM = N); nowa wartość działa od kolejnych dni.');
+  const zRezerwacja = znikna.filter(v => stan(v) && stan(v).kupione > 0);
+  if (zRezerwacja.length) throw new Error('STOP: znikłyby terminy z rezerwacjami: ' + zRezerwacja.map(v => v.title).join(', ') + '. Nic nie zmieniono.');
+  if (!tak) { console.log('PODGLĄD – nic nie zmieniono. Żeby zapisać, dodaj --tak.'); return; }
+
+  const m = nowa
+    ? (await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{message} } }`,
+      { m: [{ ownerId: p.id, namespace: 'yem', key: klucz, type: typ, value: nowa }] })).metafieldsSet
+    : (await gql(`mutation($m:[MetafieldIdentifierInput!]!){ metafieldsDelete(metafields:$m){ userErrors{message} } }`,
+      { m: [{ ownerId: p.id, namespace: 'yem', key: klucz }] })).metafieldsDelete;
+  if (m.userErrors.length) throw new Error(JSON.stringify(m.userErrors));
+  console.log('ZAPISANE w produkcie. Automat terminów zastosuje to przy najbliższym przebiegu (albo od razu: node terminy.js).');
+}
+
+main().catch(e => { console.error('BŁĄD: ' + e.message); process.exit(1); });

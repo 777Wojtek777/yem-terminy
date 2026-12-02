@@ -1,7 +1,7 @@
 name: Terminy odbioru YEM
 
 # Co godzinę: dokłada nowe dni rezerwacji i usuwa stare (warianty wypieków w Shopify).
-# O 22:00 czasu polskiego zamyka zamawianie na jutro. Ręcznie: Actions → ten workflow → Run workflow.
+# Bez godziny granicznej (zamawiać można zawsze, dopóki są sztuki). Po synchronizacji: kontrola.js. Ręcznie: Actions → ten workflow → Run workflow.
 #
 # Działa łańcuchem: każdy przebieg czeka do następnej pełnej godziny (+5 min) i sam uruchamia kolejny.
 # Cron GitHuba jest tylko zapasem: gdy łańcuch się przerwie, pierwszy przebieg z crona go wznawia.
@@ -32,6 +32,13 @@ jobs:
         with:
           node-version: '22'
       - run: node terminy.js
+        env:
+          SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
+          SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
+          SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
+      # Kontrola spójności (tylko odczyt): błąd = czerwony przebieg = mail z GitHuba. Łańcuch idzie dalej.
+      - run: node kontrola.js
+        if: ${{ !cancelled() }}
         env:
           SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
           SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
