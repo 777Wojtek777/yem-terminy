@@ -53,9 +53,10 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 **Wersje** = inne opcje niż „Odbiór” (np. `Rozmiar`: cały / pół, `Wersja`: z glutenem / bez glutenu) – ten sam smak, inny rozmiar lub wariant. Różne smaki to **osobne produkty**, nie wersje. Limit Shopify: 3 opcje (Odbiór + 2 wersyjne).
 - Każdy termin × każda istniejąca wersja = wariant; **każda wersja ma własną pulę** (tę samą liczbę z pól produktu).
 - Cena wersji: nowe terminy biorą cenę z istniejącego wariantu tej wersji. Zmiana ceny = **we wszystkich terminach wersji**: `node YEM\ilosci.js "<nazwa>" na-stale cena <wersja> 129,00 --tak`. Różne ceny jednej wersji wyłapie `kontrola.js`.
+- Metapola wersji: nowe terminy kopiują `yem.alergeny` i `yem.sklad` z istniejących wariantów tej samej wersji (np. „pół / bez glutenu”). `kontrola.js` zgłasza różne alergeny w jednej wersji, także brak pola w części terminów.
 - Produkt bez „Odbioru” (świeżo dodany: jeden wariant albo same wersje) – automat dokłada „Odbiór” na pierwszym miejscu, każdej wersji daje termin, SKU, pulę i stan (sprawdzone na żywo 2.12 na produkcie testowym z Rozmiar × Wersja).
 - Wersja dodana ręcznie w adminie (np. nowy rozmiar, bez SKU, stan 0) – automat nadaje SKU, pulę z pól produktu i stan, bez wysyłki, i dokłada ją we wszystkich terminach.
-- Wersja bez żadnego terminu w oknie zostaje jako jeden wariant ze stanem 0 (Shopify trzyma jej cenę).
+- Wersja bez żadnego terminu w oknie zostaje jako jeden wariant ze stanem 0 i zachowuje cenę oraz metapola wersji.
 
 ## 6. Co się dzieje przy zmianach
 
@@ -82,7 +83,7 @@ Po każdej zmianie: `node YEM\kontrola.js` (0 błędów).
 ## 8. Uwagi i pułapki
 
 - `node YEM\terminy.js` bez `-r ./_nowy-env.js` łączy się ze **starym** sklepem (`.env.shopify`). `ilosci.js` i `kontrola.js` same biorą nowy.
-- Alergeny, skład i opis są na poziomie **produktu** – wersja „bez glutenu” w jednym produkcie z wersją z glutenem musi mieć to rozpisane (np. pole na wariancie albo w treści), inaczej klient zobaczy alergeny wersji z glutenem.
+- Alergeny i skład można podać na wariancie. Przy braku pola na wariancie motyw korzysta z danych produktu. Uzupełnij pola na wariantach danej wersji, gdy jej alergeny lub skład różnią się od danych produktu.
 - Pula jest na wersję, nie wspólna dla wersji (np. 21 cały i 21 pół). Wspólna pula dla wersji wymagałaby zmiany logiki.
 - Łańcuch w chmurze: każdy przebieg czeka do pełnej godziny (+5 min) i uruchamia kolejny; cron (:07, :37) tylko wznawia przerwany łańcuch. Sekrety: `SHOPIFY_STORE`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` w ustawieniach repo.
 - Zamówienie dla pani: pozycja = produkt, wariant („03.12 (cz) gotowe od 11:00 / pół”), ilość, cena, właściwości „Odbiór” i „Miejsce odbioru”.

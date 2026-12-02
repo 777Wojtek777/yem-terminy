@@ -134,7 +134,8 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
   variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked }
     pula: metafield(namespace:"yem", key:"pula"){ value }
-    alergeny: metafield(namespace:"yem", key:"alergeny"){ namespace key type value } } }
+    alergeny: metafield(namespace:"yem", key:"alergeny"){ namespace key type value }
+    sklad: metafield(namespace:"yem", key:"sklad"){ namespace key type value } } }
 } } } }`;
 
 const liczba = mf => {
@@ -275,6 +276,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       if (!wersje.has(k)) wersje.set(k, { opts, cena: v.price, alergeny: null });
       const wersja = wersje.get(k);
       wersja.alergeny ??= v.alergeny;
+      wersja.sklad ??= v.sklad;
     }
     if (!wersje.size) wersje.set('', { opts: [], cena });
     const chceTermin = chce;
@@ -354,6 +356,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       metafields: [
         { namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) },
         ...(t.alergeny ? [t.alergeny] : []),
+        ...(t.sklad ? [t.sklad] : []),
       ],
     }));
     if (nowe.length && !proba) {
@@ -366,13 +369,21 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     zm.dodane += nowe.length;
 
     // Usuń warianty spoza okna. Z każdej wersji (np. cały / pół) zostaw co najmniej jeden – śledzony ze stanem 0
-    // (Shopify wymaga wariantu, a wersja zachowuje cenę na kolejne dni).
+    // (Shopify wymaga wariantu, a wersja zachowuje cenę i metapola na kolejne dni).
     let doUsuniecia = warianty.filter(v => !chce.has(v.sku));
-    for (const k of wersje.keys()) {
+    for (const [k, w] of wersje) {
       const zostaje = [...chce.values()].some(t => t.wersja === k);
       const zWersji = doUsuniecia.filter(v => wersjaWariantu(v) === k);
       if (zostaje || !zWersji.length) continue;
-      const ostatni = zWersji.find(v => v.alergeny) ?? zWersji[zWersji.length - 1];
+      const ostatni = zWersji.find(v => v.alergeny && v.sklad)
+        ?? zWersji.find(v => v.alergeny)
+        ?? zWersji.find(v => v.sklad)
+        ?? zWersji[zWersji.length - 1];
+      if (!proba && w.sklad && !ostatni.sklad) {
+        const r = (await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{message} } }`,
+          { m: [{ ...w.sklad, ownerId: ostatni.id }] })).metafieldsSet;
+        if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
+      }
       doUsuniecia = doUsuniecia.filter(v => v !== ostatni);
       if (!proba && ostatni.inventoryItem) {
         if (!ostatni.inventoryItem.tracked) await sledz(gql, ostatni.inventoryItem.id, true);

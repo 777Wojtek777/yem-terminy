@@ -6,6 +6,7 @@
   - terminy (warianty „Odbiór”) zgadzają się z polami produktu: są wszystkie, których produkt chce, i nie ma nadmiarowych,
   - każdy termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, bez wysyłki, pole yem.pula, zostało ≤ pula,
   - cena: ta sama wersja (np. „pół / bez glutenu”) ma tę samą cenę w każdym terminie,
+  - alergeny: ta sama wersja ma tę samą wartość pola yem.alergeny w każdym terminie,
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
 */
 try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
@@ -22,7 +23,8 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
   variants(first:250){ nodes{ sku title price inventoryQuantity inventoryPolicy selectedOptions{ name value }
-    inventoryItem{ tracked requiresShipping } pula: metafield(namespace:"yem", key:"pula"){ value } } }
+    inventoryItem{ tracked requiresShipping } pula: metafield(namespace:"yem", key:"pula"){ value }
+    alergeny: metafield(namespace:"yem", key:"alergeny"){ value } } }
 } } } }`;
 
 async function kontrola(gql, log = console.log) {
@@ -61,6 +63,7 @@ async function kontrola(gql, log = console.log) {
     if (nadm.length) e.push('nadmiarowe terminy: ' + nadm.map(v => v.sku || v.title).join(', '));
     if (!oczek.size && !W.some(v => v.inventoryQuantity > 0)) info.push(`${p.title.slice(0, 60)}: brak terminów w oknie (np. zamawianie zakończone)`);
     const ceny = new Map();
+    const alergeny = new Map();
     for (const v of W) {
       const s = v.sku || '(bez SKU)';
       if (!/^ODB-\d{8}/.test(v.sku || '')) e.push(`${v.title}: SKU „${s}” nie jest terminem`);
@@ -75,8 +78,18 @@ async function kontrola(gql, log = console.log) {
       const w = wersjaV(v);
       if (!ceny.has(w)) ceny.set(w, new Set());
       ceny.get(w).add(v.price);
+      if (!alergeny.has(w)) alergeny.set(w, new Map());
+      const wartosc = v.alergeny?.value.trim() || '';
+      const terminy = alergeny.get(w);
+      if (!terminy.has(wartosc)) terminy.set(wartosc, []);
+      terminy.get(wartosc).push(v.sku || v.title);
     }
     for (const [w, c] of ceny) if (c.size > 1) e.push(`różne ceny wersji „${w || 'jedyna'}”: ${[...c].join(' / ')}`);
+    for (const [w, terminy] of alergeny) {
+      if (terminy.size < 2) continue;
+      const roznice = [...terminy].map(([a, sku]) => `„${a || '(brak pola)'}” (${sku.join(', ')})`);
+      e.push(`różne alergeny wersji „${w || 'jedyna'}”: ${roznice.join(' / ')}`);
+    }
     if (e.length) bledy.push(`✗ ${p.title}\n    ` + e.join('\n    '));
   }
   log(`Kontrola: ${aktywne} aktywnych produktów, błędów: ${bledy.length}`);
