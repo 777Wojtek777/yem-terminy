@@ -27,8 +27,11 @@ Zmiana w Shopify (produkt, pole, cena) **nie wymaga** zmiany w repo – automat 
 | `sztuk_na_dzien` | `21` | pula na dzień, gdy nie ma porcji; **puste = bez limitu = 999** |
 | `daty_odbioru` | `2026-12-23` (lista dat) | oferta na konkretne dni (święta): wariant na dzień, bez godzin |
 | `zamowienia_do` | `2026-12-12` | ostatni dzień zamawiania oferty na dni (do 23:59) |
+| `wysylka` | zaznaczone | produkt można też wysłać (odbiór w cukierni zostaje); automat ustawia „wymaga wysyłki” we wszystkich terminach, `kontrola.js` pilnuje zgodności |
 | `sklad`, `alergeny`, `cena_za_kg` | | tylko wyświetlanie (rezerwacja, karty) |
 | `sztuk_na_godzine` | | stare, nieużywane |
+
+`wysylka` zaznaczone (Wojtek 2.12): finansjerki (klasyczna, różana, z nutą pomarańczy), Złocista drożdżówka, Cynamonki, piernik malinowy i staropolski (główna i świąteczna), wszystkie z `swieta-slone` (`dodaj-slone.js` zaznacza je sam).
 
 Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula − zostało).
 
@@ -56,7 +59,7 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 - Cena wersji: nowe terminy biorą cenę z istniejącego wariantu tej wersji. Zmiana ceny = **we wszystkich terminach wersji**: `node YEM\ilosci.js "<nazwa>" na-stale cena <wersja> 129,00 --tak`. Różne ceny jednej wersji wyłapie `kontrola.js`.
 - Metapola wersji: nowe terminy kopiują `yem.alergeny` i `yem.sklad` z istniejących wariantów tej samej wersji (np. „pół / bez glutenu”). `kontrola.js` zgłasza różne alergeny w jednej wersji, także brak pola w części terminów.
 - Produkt bez „Odbioru” (świeżo dodany: jeden wariant albo same wersje) – automat dokłada „Odbiór” na pierwszym miejscu, każdej wersji daje termin, SKU, pulę i stan (sprawdzone na żywo 2.12 na produkcie testowym z Rozmiar × Wersja).
-- Wersja dodana ręcznie w adminie (np. nowy rozmiar, bez SKU, stan 0) – automat nadaje SKU, pulę z pól produktu i stan, bez wysyłki, i dokłada ją we wszystkich terminach.
+- Wersja dodana ręcznie w adminie (np. nowy rozmiar, bez SKU, stan 0) – automat nadaje SKU, pulę z pól produktu i stan, wysyłkę wg pola `wysylka`, i dokłada ją we wszystkich terminach.
 - Wersja bez żadnego terminu w oknie zostaje jako jeden wariant ze stanem 0 i zachowuje cenę oraz metapola wersji.
 
 ## 6. Co się dzieje przy zmianach
@@ -65,6 +68,7 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 |---|---|---|
 | nowy wypiek | admin: produkt + kolekcja `wypieki` / `swieta` / `swieta-slone`, pola `yem.*` | najbliższy przebieg: opcja „Odbiór”, terminy, pule |
 | nowa wersja (rozmiar, gluten) | admin: dodać opcję / wartość z ceną | jak wyżej; inne pola wersji (alergeny, opis) – patrz punkt 8 |
+| wysyłka produktu | admin: pole „Wysyłka (też paczką)” zaznaczyć / odznaczyć | najbliższy przebieg: wszystkie terminy „wymaga wysyłki” tak / nie |
 | pula na stałe | `ilosci.js "<nazwa>" na-stale sztuk N --tak` (`brak` = 999) | działa od nowych dni; istniejące dni zostają |
 | pula jednego dnia / porcji | `ilosci.js "<nazwa>" DD.MM [od GG] [wersja] = N --tak` | od razu; kupione zostają |
 | porcje / godziny | `ilosci.js "<nazwa>" na-stale porcje "…" [--godziny] --tak`, `… godziny "…" --godziny --tak` | od nowych dni; STOP, jeśli znikłby termin z rezerwacjami |
