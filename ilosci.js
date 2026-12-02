@@ -170,7 +170,7 @@ async function jedenDzien(gql, p, a, tak) {
 
   console.log(`${p.title} – ${v.title}: ${opisStanu(v)}`);
   if (!zmiana) return;
-  if (!s) throw new Error('Ten termin nie ma jeszcze śledzonego stanu – uruchom najpierw: node terminy.js');
+  if (!s) throw new Error('Ten termin nie ma jeszcze śledzonego stanu – uruchom najpierw automat: gh workflow run terminy.yml -R 777Wojtek777/yem-terminy (lokalnie w YEM: node -r ./_nowy-env.js terminy.js)');
   if (!Number.isInteger(zmiana.n)) throw new Error('Zła liczba.');
   const nowaPula = zmiana.typ === '=' ? zmiana.n : s.pula + zmiana.n;
   const nowe = nowaPula - s.kupione;
@@ -264,7 +264,7 @@ async function naStale(gql, p, a, tak, godziny) {
     : (await gql(`mutation($m:[MetafieldIdentifierInput!]!){ metafieldsDelete(metafields:$m){ userErrors{message} } }`,
       { m: [{ ownerId: p.id, namespace: 'yem', key: klucz }] })).metafieldsDelete;
   if (m.userErrors.length) throw new Error(JSON.stringify(m.userErrors));
-  console.log('ZAPISANE w produkcie. Automat terminów zastosuje to przy najbliższym przebiegu (albo od razu: node terminy.js).');
+  console.log('ZAPISANE w produkcie. Automat terminów zastosuje to przy najbliższym przebiegu (albo od razu: gh workflow run terminy.yml -R 777Wojtek777/yem-terminy; lokalnie w YEM: node -r ./_nowy-env.js terminy.js).');
 }
 
 main().catch(e => { console.error('BŁĄD: ' + e.message); process.exit(1); });
