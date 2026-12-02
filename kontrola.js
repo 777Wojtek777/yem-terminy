@@ -4,7 +4,7 @@
 
   Sprawdza każdy produkt z kolekcji wypieki / swieta / swieta-slone (aktywny – błędy, szkic – pomijany):
   - terminy (warianty „Odbiór”) zgadzają się z polami produktu: są wszystkie, których produkt chce, i nie ma nadmiarowych,
-  - każdy termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, bez wysyłki, pole yem.pula, zostało ≤ pula,
+  - każdy termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, „wymaga wysyłki” zgodnie z polem yem.wysylka, pole yem.pula, zostało ≤ pula,
   - cena: ta sama wersja (np. „pół / bez glutenu”) ma tę samą cenę w każdym terminie,
   - alergeny: ta sama wersja ma tę samą wartość pola yem.alergeny w każdym terminie,
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
@@ -22,6 +22,7 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
+  wysylka: metafield(namespace:"yem", key:"wysylka"){ value }
   variants(first:250){ nodes{ sku title price inventoryQuantity inventoryPolicy selectedOptions{ name value }
     inventoryItem{ tracked requiresShipping } pula: metafield(namespace:"yem", key:"pula"){ value }
     alergeny: metafield(namespace:"yem", key:"alergeny"){ value } } }
@@ -45,6 +46,7 @@ async function kontrola(gql, log = console.log) {
     aktywne++;
     const e = [];
     const W = p.variants.nodes;
+    const wys = !!(p.wysylka && p.wysylka.value === 'true');
     if (!p.options.some(o => o.name === OPCJA)) e.push('brak opcji „Odbiór” (terminy.js doda ją przy najbliższym przebiegu)');
     const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
     const wersje = [...new Set(W.map(wersjaV))];
@@ -69,7 +71,7 @@ async function kontrola(gql, log = console.log) {
       if (!/^ODB-\d{8}/.test(v.sku || '')) e.push(`${v.title}: SKU „${s}” nie jest terminem`);
       if (!v.inventoryItem.tracked) e.push(`${s}: stan nieśledzony`);
       if (v.inventoryPolicy !== 'DENY') e.push(`${s}: sprzedaż bez stanu włączona`);
-      if (v.inventoryItem.requiresShipping) e.push(`${s}: wymaga wysyłki`);
+      if (v.inventoryItem.requiresShipping !== wys) e.push(`${s}: ${wys ? 'bez wysyłki, a pole „Wysyłka” zaznaczone' : 'wymaga wysyłki, a pole „Wysyłka” puste'}`);
       const pula = v.pula && v.pula.value != null ? parseInt(v.pula.value, 10) : null;
       if (pula === null && oczek.has(v.sku)) e.push(`${s}: brak pola yem.pula`);
       if (pula !== null && v.inventoryQuantity > pula) e.push(`${s}: zostało ${v.inventoryQuantity} > pula ${pula}`);

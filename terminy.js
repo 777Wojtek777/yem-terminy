@@ -132,7 +132,8 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
-  variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked }
+  wysylka: metafield(namespace:"yem", key:"wysylka"){ value }
+  variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked requiresShipping }
     pula: metafield(namespace:"yem", key:"pula"){ value }
     alergeny: metafield(namespace:"yem", key:"alergeny"){ namespace key type value }
     sklad: metafield(namespace:"yem", key:"sklad"){ namespace key type value } } }
@@ -241,6 +242,8 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
 
   async function jedenProdukt(p) {
     const cena = p.variants.nodes[0].price;
+    // Pole „Wysyłka” (yem.wysylka): zaznaczone = każdy termin „wymaga wysyłki” (paczka albo odbiór w cukierni), puste = tylko odbiór.
+    const wys = !!(p.wysylka && p.wysylka.value === 'true');
     let { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
     let warianty = p.variants.nodes;
     const opcja = p.options.find(o => o.name === OPCJA);
@@ -260,13 +263,13 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
           { id: p.id, o: [{ name: OPCJA, position: 1, values: [{ name: t.nazwa }] }] })).productOptionsCreate;
         if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
         const u = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
-          { p: p.id, v: warianty.map(v => ({ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: skuV(v), tracked: true, requiresShipping: false }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }] })) })).productVariantsBulkUpdate;
+          { p: p.id, v: warianty.map(v => ({ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: skuV(v), tracked: true, requiresShipping: wys }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }] })) })).productVariantsBulkUpdate;
         if (u.userErrors.length) throw new Error(JSON.stringify(u.userErrors));
         for (const v of warianty) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
       }
       warianty = warianty.map(v => ({ ...v, sku: skuV(v), title: [t.nazwa, ...wersjaV(v).map(o => o.value)].join(' / '),
         selectedOptions: [{ name: OPCJA, value: t.nazwa }, ...wersjaV(v)], inventoryQuantity: t.ile,
-        inventoryItem: { ...v.inventoryItem, tracked: true }, pula: { value: String(t.ile) } }));
+        inventoryItem: { ...v.inventoryItem, tracked: true, requiresShipping: wys }, pula: { value: String(t.ile) } }));
       zm.dodane += warianty.length;
     }
 
@@ -298,8 +301,8 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       if (!s) continue;
       // Wariant dodany ręcznie w adminie (nowa wersja, bez SKU terminu i pola yem.pula): dostaje pulę terminu, a nie stan 0 z adminu.
       if (!/^ODB-/.test(v.sku || '') && (!v.pula || v.pula.value == null)) v.nowy = true;
-      poprawSku.push(v.nowy ? { id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: true, requiresShipping: false } } : { id: v.id, inventoryItem: { sku: s } });
-      v.sku = s; if (v.nowy) v.inventoryItem = { ...v.inventoryItem, tracked: true };
+      poprawSku.push(v.nowy ? { id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: true, requiresShipping: wys } } : { id: v.id, inventoryItem: { sku: s } });
+      v.sku = s; if (v.nowy) v.inventoryItem = { ...v.inventoryItem, tracked: true, requiresShipping: wys };
     }
     if (poprawSku.length && !proba) {
       const r = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
@@ -353,7 +356,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       optionValues: [{ optionName: OPCJA, name: t.nazwa }, ...t.opts.map(o => ({ optionName: o.name, name: o.value }))],
       price: t.cena,
       inventoryPolicy: 'DENY',
-      inventoryItem: { sku: s, tracked: true, requiresShipping: false },
+      inventoryItem: { sku: s, tracked: true, requiresShipping: wys },
       inventoryQuantities: [{ locationId: lok, availableQuantity: t.ile }],
       metafields: [
         { namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) },
@@ -400,6 +403,16 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     }
     zm.usuniete = doUsuniecia.length;
 
+    // Wysyłka: pozostałe terminy zgodne z polem „Wysyłka” (zmiana pola przestawia wszystkie istniejące terminy).
+    const wysylkaDo = warianty.filter(v => !doUsuniecia.includes(v) && v.inventoryItem && v.inventoryItem.requiresShipping !== undefined && v.inventoryItem.requiresShipping !== wys)
+      .map(v => ({ id: v.id, inventoryItem: { requiresShipping: wys } }));
+    if (wysylkaDo.length && !proba) {
+      const r = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
+        { p: p.id, v: wysylkaDo })).productVariantsBulkUpdate;
+      if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
+    }
+    if (wysylkaDo.length) zm.wysylka = wysylkaDo.length;
+
     // Sprzątanie: wartości opcji bez wariantów.
     if (!proba && (zm.usuniete || zm.dodane)) {
       const o = (await gql(`query($id:ID!){ product(id:$id){ options{ id name optionValues{ id hasVariants } } } }`, { id: p.id })).product.options.find(x => x.name === OPCJA);
@@ -410,7 +423,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
         if (r.userErrors.length) log(`${p.title}: nie usunięto pustych wartości opcji ${JSON.stringify(r.userErrors)}`);
       }
     }
-    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''}${zm.nazwy ? ' / nazwy ' + zm.nazwy : ''} (${opis})`;
+    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''}${zm.nazwy ? ' / nazwy ' + zm.nazwy : ''}${zm.wysylka ? ' / wysyłka ' + (wys ? 'tak ' : 'nie ') + zm.wysylka : ''} (${opis})`;
   }
 }
 

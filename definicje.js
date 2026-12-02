@@ -22,6 +22,8 @@ const POLA = [
     description: 'Krótki skład pokazywany w rezerwacji.' },
   { key: 'alergeny', name: 'Alergeny', type: 'multi_line_text_field',
     description: 'Np. gluten, jaja, mleko. Pokazywane w rezerwacji przed zapłatą.' },
+  { key: 'wysylka', name: 'Wysyłka (też paczką)', type: 'boolean',
+    description: 'Zaznaczone = produkt można też wysłać (odbiór w cukierni zostaje). Automat ustawia „wymaga wysyłki” we wszystkich terminach.' },
 ];
 
 (async () => {
