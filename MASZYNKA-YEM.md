@@ -4,7 +4,7 @@ Sklep `g3cq0w-rk.myshopify.com` (Z pieca YEM). Ten plik: co to jest, z czego si�
 
 ## 1. Co to jest
 
-Klient wybiera wypieki i dzień, płaci online i odbiera w cukierni. Motyw wyznacza najwcześniejszą godzinę, od której cały wybór będzie gotowy, i pokazuje ją przed dodaniem do koszyka. Każdy **dzień lub partia to wariant produktu** (opcja „Odbiór”) z własnym stanem magazynowym, którego pilnuje Shopify. Terminy co godzinę dokłada i usuwa automat w GitHubie.
+Klient wybiera wypieki, płaci online i odbiera w cukierni. Motyw proponuje najbliższe dni, łączy wypieki gotowe do wspólnego odbioru i pokazuje godzinę dla każdej grupy. Dzień można zmienić dla całej grupy. Każdy **dzień lub partia to wariant produktu** (opcja „Odbiór”) z własnym stanem magazynowym, którego pilnuje Shopify. Terminy co godzinę dokłada i usuwa automat w GitHubie.
 
 ## 2. Filary (co z czym gada)
 
@@ -13,7 +13,7 @@ Klient wybiera wypieki i dzień, płaci online i odbiera w cukierni. Motyw wyzna
 | **1. Shopify – produkty** | admin: produkt → Metapola, Warianty, Stany | źródło prawdy: nazwa, cena wersji, pola `yem.*`, warianty-terminy, stany | – | pani / AI (`ilosci.js`) |
 | **2. Automat w GitHubie** | repo `777Wojtek777/yem-terminy` (publiczne), workflow `.github/workflows/terminy.yml` | co godzinę: `terminy.js` (dokłada/usuwa terminy), potem `kontrola.js` (spójność; błąd = czerwony przebieg = mail z GitHuba) | pola produktu, warianty | warianty, stany nowych terminów, `yem.pula` |
 | **3. Skrypty lokalne** | `eko mag\YEM\` (repo = sam folder `YEM\`; `git push` = nowa wersja w chmurze) | `ilosci.js` – zmiany ilości, porcji, godzin, cen; `terminy.js --proba`; `kontrola.js` | jak wyżej | stany, pola produktu, ceny |
-| **4. Motyw** | `eko mag\motyw-yem-cukiernia\` (`node YEM\theme-sync.js pull <plik>` tylko porównuje plik z wersją na żywo, `push <plik>` wgrywa; ZAWSZE z nazwą pliku, bo `push` bez pliku wgrywa cały motyw na żywo; token w `.env.shopify-nowy`) | lista „Co odkładamy?”, kalendarz, godziny, karty oferty, koszyk | warianty (SKU, stan, cena, opcje), pola `yem.*` | koszyk (warianty + właściwości) |
+| **4. Motyw** | `eko mag\motyw-yem-cukiernia\` (`node YEM\theme-sync.js pull <plik>` tylko porównuje plik z wersją na żywo, `push <plik>` wgrywa; ZAWSZE z nazwą pliku, bo `push` bez pliku wgrywa cały motyw na żywo; token w `.env.shopify-nowy`) | lista „Co odkładamy?”, odbiory według dni, karty oferty, koszyk | warianty (SKU, stan, cena, opcje), pola `yem.*` | koszyk (warianty + właściwości) |
 | **5. Kasa i zamówienie** | Shopify (standard) | płatność, zdjęcie stanu, maile, zamówienie dla pani | koszyk | stany (sprzedane sztuki) |
 
 Zmiana w Shopify (produkt, pole, cena) **nie wymaga** zmiany w repo – automat czyta produkty przy każdym przebiegu. Repo zmienia się tylko, gdy zmienia się **logika** (kod `terminy.js` / `kontrola.js` / workflow).
@@ -42,7 +42,7 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 - Bez porcji: **cała pula dnia dostępna od otwarcia** (od pierwszej godziny odbioru).
 - Z porcjami: o godzinie każdej partii jej sztuki dochodzą do dostępnej puli. Pula dnia to suma partii. Motyw przydziela sztuki od najwcześniejszej dostępnej partii. Jeśli do złożenia rezerwacji potrzeba też kolejnej partii, odbiór zaczyna się, gdy ta partia jest gotowa.
 - Jeśli wszystkie porcje zaplanowane na dzień wypadają po ostatniej godzinie odbioru, ten dzień jest niedostępny. Automat szuka najbliższego dostępnego dnia, jeśli w całym oknie nie ma terminu.
-- Kilka wypieków w jednej rezerwacji: kalendarz pokazuje dni, w które dostępne są wszystkie wybrane sztuki. Najwcześniejszą wspólną godzinę odbioru widać w podsumowaniu i w koszyku. Oferta na konkretne dni (święta) korzysta z osobnego opisu godzin.
+- Kilka wypieków w jednej rezerwacji: motyw dobiera najbliższy dzień z wystarczającą liczbą sztuk dla każdego wypieku. Pozycje z tego samego dnia łączy, gdy mają wspólne godziny. Zmiana dnia przenosi całą grupę i może połączyć ją z inną. Do koszyka przechodzą wszystkie grupy naraz, a każda pozycja dostaje datę i godziny swojej grupy. Oferta na konkretne dni (święta) korzysta z osobnego opisu godzin.
 - Okno: 3 dni od dziś bez niedziel. Przy jednym lub dwóch dniach odbioru w tygodniu automat dokłada najbliższy termin na każdy z tych dni (np. wtorek i czwartek dla rollsów). Przy szerszym harmonogramie automat szuka poza oknem, jeśli w nim nie ma żadnego terminu. Na dziś zostają godziny późniejsze niż obecna pełna godzina.
 
 ## 5. Warianty – SKU i wersje
@@ -80,7 +80,7 @@ Po każdej zmianie: `node YEM\kontrola.js` (0 błędów).
 
 ## 7. Motyw – co czyta
 
-- `sections/yem-rezerwacja.liquid` – dane produktów w JSON (`data-rez-dane`): SKU, id, stan, wersja, cena każdego wariantu, pola `yem.*`. `dostepnosc()` sumuje dostępne porcje po odjęciu sztuk w koszyku. `terminyDnia()` wyznacza najwcześniejszy wspólny odbiór, a `rozdziel()` pobiera warianty od najwcześniejszej partii. Koszyk zapisuje `Odbiór`, `Miejsce odbioru` i ukryte `_Data odbioru`.
+- `sections/yem-rezerwacja.liquid` – dane produktów w JSON (`data-rez-dane`): SKU, id, stan, wersja, cena każdego wariantu, pola `yem.*`. `dostepnosc()` sumuje dostępne porcje po odjęciu sztuk w koszyku. `zaplanujOdbiory()` grupuje wypieki według dni i wspólnych godzin, a `rozdziel()` przydziela sztuki od najwcześniejszej partii. Koszyk zapisuje `Odbiór`, `Miejsce odbioru` i ukryte `_Data odbioru` dla każdej pozycji.
 - `sections/yem-wypieki.liquid` + `snippets/yem-karta-wypieku.liquid` – karty oferty (zwykła i świąteczna); „Dodaj do rezerwacji” wysyła zdarzenie `yem:dodaj-wypiek`.
 - `sections/yem-koszyk.liquid` – koszyk: wariant, opcje wersji, właściwość „Odbiór”.
 - Strona świąteczna: `templates/index.swieta.json` (`/?view=swieta`), ustawienie „Odbiór bez godziny” w sekcji rezerwacji.
@@ -102,7 +102,7 @@ Komendy `ilosci.js` i `kontrola.js` uruchamiaj w folderze `eko mag`. Nazwa wypie
 - `node YEM\ilosci.js "cynamonki" 03.12 od 11 = 20 --tak` – porcja od 11:00 ma pulę 20 (zostało = 20 − kupione)
 - `node YEM\ilosci.js "cynamonki" 03.12 od 11 +5 --tak` – dodaj 5 (albo `-3`)
 - `node YEM\ilosci.js "sernik waniliowy" 23.12 pół bez glutenu = 21 --tak` – pula wersji
-- Dzień musi być w kalendarzu: okno 3 dni bez niedziel albo daty świąteczne (`daty_odbioru`). Inaczej błąd z listą dostępnych terminów.
+- Dzień musi mieć wariant w Shopify. Samą listę wariantów pokaże `node YEM\ilosci.js "<nazwa>"`. Zasady wystawiania dni są w sekcji 4.
 - Gdy dzień ma porcje, trzeba podać `od GG`. Gdy produkt ma wersje, trzeba podać wersję. Kupiono więcej niż nowa pula = błąd.
 - Przy wspólnej puli podaj liczbę połówek, bez wyboru wersji: `node YEM\ilosci.js --handle piernik-staropolski 05.12 = 6 --tak`.
 
