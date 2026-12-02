@@ -5,7 +5,7 @@
   - „ODB-20261202-P11” – PORCJA dnia gotowa od 11:00 (np. 12 szt.). Klient odbierający o 11:00 lub później
     może brać z każdej porcji gotowej do tej godziny; wcześniejsze godziny widzą tylko wcześniejsze porcje.
     Porcja zaplanowana przed otwarciem = dostępna od otwarcia (np. pn od 15:00).
-  - „ODB-20261202” – CAŁY DZIEŃ: pula na dzień (stan = sztuki) albo BEZ LIMITU (wariant bez śledzenia stanu).
+  - „ODB-20261202” – CAŁY DZIEŃ: pula na dzień (stan = sztuki); bez limitu = pula 999.
   - „ODB-20261202-11” – stary format (sztuki na jedną godzinę) – już nie tworzony, usuwany przy synchronizacji.
 
   Co robi jedno uruchomienie (co godzinę, nic nie zdubluje):
@@ -13,16 +13,18 @@
     Nie ma godziny granicznej – zamawiać można o każdej porze, także na dziś (dopóki są godziny odbioru i sztuki),
   - dokłada brakujące warianty, usuwa warianty spoza okna, usuwa nieużywane wartości opcji.
   Stanów istniejących wariantów nie zmienia, więc sprzedane sztuki i ręczne poprawki pani zostają.
+  Każdy wariant terminu ma śledzony stan i pole wariantu yem.pula = ile sztuk ustawiono na ten termin
+  (kupione = pula − dostępne). Bez limitu = 999 (BEZ_LIMITU), żeby pani widziała liczbę i mogła ją zmniejszyć.
 
   Ustawienia w produkcie (metapola yem.*, pani zmienia je w adminie). Brak/błąd danych NIGDY nie blokuje:
   - godziny_odbioru: np. „pn 15-18; wt-pt 9-18; sb 10-12” (pełne godziny odbioru, od-do włącznie);
     puste = godziny sklepu (DOMYSLNE_GODZINY). Dni bez godzin = tego dnia produktu nie ma.
   - porcje: np. „9=12; 11=12; 13=12” (od 9:00 12 szt., od 11:00 kolejne 12…), można osobno na dni:
     „pt 9=24; sb 10=24”. Puste/błędne = cały dzień bez porcji (pula albo bez limitu).
-  - sztuk_na_dzien: pula na cały dzień, gdy nie ma porcji; puste = bez limitu.
+  - sztuk_na_dzien: pula na cały dzień, gdy nie ma porcji; puste = bez limitu (999).
   Oferta na konkretne dni (np. święta):
   - daty_odbioru: lista dat; wtedy wariant na każdy dzień („23.12 (śr)”), bez godzin, limit = sztuk_na_dzien
-    (puste = bez limitu),
+    (puste = bez limitu, 999),
   - zamowienia_do: ostatni dzień zamawiania (np. 2026-12-12); później terminy znikają.
   Pole sztuk_na_godzine jest już nieużywane.
 
@@ -33,6 +35,7 @@
 const OPCJA = 'Odbiór';
 const DOMYSLNE_GODZINY = 'pn 15-18; wt-pt 9-18; sb 10-12';
 const DOMYSLNE_SZTUK = 99; // zostawione dla zgodności (definicje.js)
+const BEZ_LIMITU = 999; // „bez limitu” = pula 999 (śledzona, pani może ją zmniejszyć)
 const DNI_NAPRZOD = 3;
 const DNI = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
 const ALIASY = { sr: 3, 'śr': 3, czw: 4, sob: 6, so: 6, niedz: 0 };
@@ -129,7 +132,8 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
-  variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked } } }
+  variants(first:250){ nodes{ id title sku price inventoryQuantity selectedOptions{ name value } inventoryItem{ id tracked }
+    pula: metafield(namespace:"yem", key:"pula"){ value } } }
 } } } }`;
 
 const liczba = mf => {
@@ -141,7 +145,8 @@ const liczba = mf => {
 /* Czego produkt chce: Map sku -> { nazwa, ile (null = bez limitu) }. Nigdy nie rzuca – złe dane = log i bezpieczny domyślny. */
 function terminyProduktu(p, okno, dzisNr, log) {
   const chce = new Map();
-  const pula = liczba(p.sztukDzien);
+  const pulaPola = liczba(p.sztukDzien);
+  const pula = pulaPola === null ? BEZ_LIMITU : pulaPola;
 
   let daty = [];
   try { daty = p.daty && p.daty.value ? JSON.parse(p.daty.value) : []; } catch (e) { daty = []; }
@@ -158,7 +163,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
       const d = { rok: r, mies: m, dzien: dd, dt: new Date(Date.UTC(r, m - 1, dd)).getUTCDay() };
       chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
     }
-    return { chce, opis: 'konkretne dni, ' + (pula === null ? 'bez limitu' : pula + ' szt./dzień') };
+    return { chce, opis: 'konkretne dni, ' + (pulaPola === null ? 'bez limitu (999)' : pula + ' szt./dzień') };
   }
 
   let godziny;
@@ -166,7 +171,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
   catch (e) { log(`${p.title}: ${e.message} – biorę godziny sklepu`); godziny = godzinyZTekstu(DOMYSLNE_GODZINY); }
   let porcje = null;
   try { porcje = p.porcje && p.porcje.value ? porcjeZTekstu(p.porcje.value) : null; }
-  catch (e) { log(`${p.title}: ${e.message} – bez porcji (${pula === null ? 'bez limitu' : 'pula ' + pula})`); porcje = null; }
+  catch (e) { log(`${p.title}: ${e.message} – bez porcji (${pulaPola === null ? 'bez limitu (999)' : 'pula ' + pula})`); porcje = null; }
 
   const opisy = new Set();
   const dzien = d => {
@@ -182,7 +187,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
       opisy.add('porcje');
     } else {
       chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
-      opisy.add(pula === null ? 'bez limitu' : 'pula ' + pula);
+      opisy.add(pulaPola === null ? 'bez limitu (999)' : 'pula ' + pula);
     }
     return true;
   };
@@ -250,11 +255,11 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
           { id: p.id, o: [{ name: OPCJA, values: [{ name: t.nazwa }] }] })).productOptionsCreate;
         if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
         const u = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
-          { p: p.id, v: [{ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: t.ile !== null, requiresShipping: false } }] })).productVariantsBulkUpdate;
+          { p: p.id, v: [{ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: s, tracked: true, requiresShipping: false }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }] }] })).productVariantsBulkUpdate;
         if (u.userErrors.length) throw new Error(JSON.stringify(u.userErrors));
-        if (t.ile !== null) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
+        await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
       }
-      warianty = [{ ...v, sku: s, title: t.nazwa, inventoryItem: { ...v.inventoryItem, tracked: t.ile !== null } }];
+      warianty = [{ ...v, sku: s, title: t.nazwa, inventoryItem: { ...v.inventoryItem, tracked: true }, pula: { value: String(t.ile) } }];
       zm.dodane++;
     }
 
@@ -306,18 +311,23 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       if (doZmiany.length) zm.nazwy = doZmiany.length;
     }
 
-    // Istniejące terminy: dopasuj śledzenie stanu (bez limitu <-> pula). Stanu śledzonych nie zmieniamy.
+    // Istniejące terminy: każdy ma śledzony stan (stare „bez limitu” bez śledzenia dostają pulę z pola produktu, np. 999)
+    // i pole yem.pula (brak = uzupełniamy obecnym stanem). Stanu śledzonych nie zmieniamy.
+    const pulaWariantow = [];
     for (const v of warianty) {
       const t = chce.get(v.sku);
       if (!t || !v.inventoryItem) continue;
-      const maBycSledzony = t.ile !== null;
-      if (v.inventoryItem.tracked !== maBycSledzony) {
-        if (!proba) {
-          await sledz(gql, v.inventoryItem.id, maBycSledzony);
-          if (maBycSledzony) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
-        }
+      if (!v.inventoryItem.tracked) {
+        if (!proba) { await sledz(gql, v.inventoryItem.id, true); await ustawStan(gql, v.inventoryItem.id, lok, t.ile); }
+        pulaWariantow.push({ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) });
         zm.sledzenie++;
+      } else if (!v.pula || v.pula.value == null) {
+        pulaWariantow.push({ ownerId: v.id, namespace: 'yem', key: 'pula', type: 'number_integer', value: String(Math.max(0, v.inventoryQuantity || 0)) });
       }
+    }
+    if (pulaWariantow.length && !proba) for (let i = 0; i < pulaWariantow.length; i += 25) {
+      const r = (await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{message} } }`, { m: pulaWariantow.slice(i, i + 25) })).metafieldsSet;
+      if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
     }
 
     const sa = new Set(warianty.map(v => v.sku));
@@ -325,8 +335,9 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       optionValues: [{ optionName: OPCJA, name: t.nazwa }, ...t.opts.map(o => ({ optionName: o.name, name: o.value }))],
       price: t.cena,
       inventoryPolicy: 'DENY',
-      inventoryItem: { sku: s, tracked: t.ile !== null, requiresShipping: false },
-      ...(t.ile !== null ? { inventoryQuantities: [{ locationId: lok, availableQuantity: t.ile }] } : {}),
+      inventoryItem: { sku: s, tracked: true, requiresShipping: false },
+      inventoryQuantities: [{ locationId: lok, availableQuantity: t.ile }],
+      metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }],
     }));
     if (nowe.length && !proba) {
       for (let i = 0; i < nowe.length; i += 100) {
@@ -385,7 +396,7 @@ async function ustawStan(gql, inventoryItemId, lok, ile) {
   if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
 }
 
-module.exports = { synchronizuj, godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK };
+module.exports = { synchronizuj, godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, BEZ_LIMITU };
 
 // ---- uruchomienie lokalne ----
 if (require.main === module) {
