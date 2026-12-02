@@ -197,14 +197,24 @@ function terminyProduktu(p, okno, dzisNr, log) {
     }
     return true;
   };
-  for (const d of okno) dzien(d);
-  // Wypiek bez żadnego dnia w oknie (np. finansjerki tylko pt/sb): dokładamy jego najbliższy dzień po oknie (do 2 tygodni).
-  if (!chce.size && okno.length) {
+  const dniOdbioru = Object.keys(godziny).map(Number).filter(dt => dt !== 0 && godziny[dt].length);
+  const krotkiTydzien = dniOdbioru.length <= 2;
+  const brakujace = new Set(dniOdbioru);
+  for (const d of okno) {
+    if (dzien(d)) brakujace.delete(d.dt);
+  }
+  // Przy jednym lub dwóch dniach odbioru w tygodniu pokaż najbliższy termin na każdy z nich.
+  if (okno.length && (krotkiTydzien ? brakujace.size : !chce.size)) {
     const o = okno[okno.length - 1];
     for (let k = 1; k <= 14; k++) {
       const x = new Date(Date.UTC(o.rok, o.mies - 1, o.dzien + k));
-      if (x.getUTCDay() === 0) continue;
-      if (dzien({ rok: x.getUTCFullYear(), mies: x.getUTCMonth() + 1, dzien: x.getUTCDate(), dt: x.getUTCDay(), odGodz: 0 })) { opisy.add('najbliższy dzień po oknie'); break; }
+      const dt = x.getUTCDay();
+      if (dt === 0 || (krotkiTydzien && !brakujace.has(dt))) continue;
+      if (dzien({ rok: x.getUTCFullYear(), mies: x.getUTCMonth() + 1, dzien: x.getUTCDate(), dt, odGodz: 0 })) {
+        opisy.add('najbliższy dzień po oknie');
+        brakujace.delete(dt);
+        if (!krotkiTydzien || !brakujace.size) break;
+      }
     }
   }
   return { chce, opis: [...opisy].join(', ') || 'brak dni w oknie' };

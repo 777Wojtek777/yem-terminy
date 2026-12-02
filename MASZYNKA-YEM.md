@@ -4,7 +4,7 @@ Sklep `g3cq0w-rk.myshopify.com` (Z pieca YEM). Ten plik: co to jest, z czego si�
 
 ## 1. Co to jest
 
-Klient wybiera wypieki, dzień i godzinę odbioru, płaci online i odbiera w cukierni. Każdy **termin odbioru to wariant produktu** (opcja „Odbiór”) z własnym stanem magazynowym, więc Shopify sam pilnuje, żeby nie sprzedać więcej, niż jest. Terminy co godzinę dokłada i usuwa automat w GitHubie.
+Klient wybiera wypieki i dzień, płaci online i odbiera w cukierni. Motyw wyznacza najwcześniejszą godzinę, od której cały wybór będzie gotowy, i pokazuje ją przed dodaniem do koszyka. Każdy **dzień lub partia to wariant produktu** (opcja „Odbiór”) z własnym stanem magazynowym, którego pilnuje Shopify. Terminy co godzinę dokłada i usuwa automat w GitHubie.
 
 ## 2. Filary (co z czym gada)
 
@@ -40,10 +40,10 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 - **Limit (ile)** i **godziny (od kiedy)** to dwie osobne rzeczy.
 - Bez limitu = **999** na termin (śledzone, pani widzi liczbę i może ją zmniejszyć). Nigdy 0 – 0 = wyprzedane.
 - Bez porcji: **cała pula dnia dostępna od otwarcia** (od pierwszej godziny odbioru).
-- Z porcjami: od każdej godziny dochodzi kolejna porcja; klient odbierający o 13:00 bierze ze wszystkich porcji gotowych do 13:00, o 9:00 – tylko z porcji od 9. Pula dnia = suma porcji. Przy płatności sztuki schodzą najpierw z najpóźniejszej porcji, która pasuje (wczesne zostają dla wczesnych odbiorów).
+- Z porcjami: o godzinie każdej partii jej sztuki dochodzą do dostępnej puli. Pula dnia to suma partii. Motyw przydziela sztuki od najwcześniejszej dostępnej partii. Jeśli do złożenia rezerwacji potrzeba też kolejnej partii, odbiór zaczyna się, gdy ta partia jest gotowa.
 - Jeśli wszystkie porcje zaplanowane na dzień wypadają po ostatniej godzinie odbioru, ten dzień jest niedostępny. Automat szuka najbliższego dostępnego dnia, jeśli w całym oknie nie ma terminu.
-- Kilka wypieków w jednej rezerwacji: kalendarz pokazuje tylko dni i godziny **wspólne** dla wszystkich i tylko tam, gdzie każdego wystarcza („najsłabsze ogniwo”). Oferta na konkretne dni (święta) pasuje do każdej godziny tego dnia.
-- Okno: 3 dni od dziś bez niedziel; dziś tylko godziny, które jeszcze nie minęły; bez godziny granicznej. Wypiek bez żadnego dnia w oknie (np. finansjerki tylko pt/sb) dostaje swój najbliższy dzień.
+- Kilka wypieków w jednej rezerwacji: kalendarz pokazuje dni, w które dostępne są wszystkie wybrane sztuki. Najwcześniejszą wspólną godzinę odbioru widać w podsumowaniu i w koszyku. Oferta na konkretne dni (święta) korzysta z osobnego opisu godzin.
+- Okno: 3 dni od dziś bez niedziel. Przy jednym lub dwóch dniach odbioru w tygodniu automat dokłada najbliższy termin na każdy z tych dni (np. wtorek i czwartek dla rollsów). Przy szerszym harmonogramie automat szuka poza oknem, jeśli w nim nie ma żadnego terminu. Na dziś zostają godziny późniejsze niż obecna pełna godzina.
 
 ## 5. Warianty – SKU i wersje
 
@@ -80,7 +80,7 @@ Po każdej zmianie: `node YEM\kontrola.js` (0 błędów).
 
 ## 7. Motyw – co czyta
 
-- `sections/yem-rezerwacja.liquid` – dane produktów w JSON (`data-rez-dane`): SKU, id, stan, wersja, cena każdego wariantu, pola `yem.*`. JS: parsowanie SKU (`/^ODB-(\d{8})(?:-(P?)(\d{2}))?(?:\/…)?$/`), `dostepnosc()` (porcje sumowane do godziny), `terminyDnia()` (najsłabsze ogniwo), `rozdziel()` (najpierw najpóźniejsza porcja), dodanie do koszyka z właściwościami `Odbiór`, `Miejsce odbioru`, ukryte `_Data odbioru`.
+- `sections/yem-rezerwacja.liquid` – dane produktów w JSON (`data-rez-dane`): SKU, id, stan, wersja, cena każdego wariantu, pola `yem.*`. `dostepnosc()` sumuje dostępne porcje po odjęciu sztuk w koszyku. `terminyDnia()` wyznacza najwcześniejszy wspólny odbiór, a `rozdziel()` pobiera warianty od najwcześniejszej partii. Koszyk zapisuje `Odbiór`, `Miejsce odbioru` i ukryte `_Data odbioru`.
 - `sections/yem-wypieki.liquid` + `snippets/yem-karta-wypieku.liquid` – karty oferty (zwykła i świąteczna); „Dodaj do rezerwacji” wysyła zdarzenie `yem:dodaj-wypiek`.
 - `sections/yem-koszyk.liquid` – koszyk: wariant, opcje wersji, właściwość „Odbiór”.
 - Strona świąteczna: `templates/index.swieta.json` (`/?view=swieta`), ustawienie „Odbiór bez godziny” w sekcji rezerwacji.
