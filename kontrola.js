@@ -10,10 +10,8 @@
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
 */
 try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
-const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek } = require('./terminy.js');
+const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, KOLEKCJE, slug, SKU_TERMINU } = require('./terminy.js');
 const OPCJA = 'Odbiór';
-const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
-const slug = t => String(t).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
   id title handle status options{ name }
@@ -85,7 +83,7 @@ async function kontrola(gql, log = console.log) {
     const alergeny = new Map();
     for (const v of W) {
       const s = v.sku || '(bez SKU)';
-      if (!/^ODB-\d{8}/.test(v.sku || '')) e.push(`${v.title}: SKU „${s}” nie jest terminem`);
+      if (!SKU_TERMINU.test(v.sku || '')) e.push(`${v.title}: SKU „${s}” nie jest terminem`);
       if (!v.inventoryItem.tracked) e.push(`${s}: stan nieśledzony`);
       if (v.inventoryPolicy !== 'DENY') e.push(`${s}: sprzedaż bez stanu włączona`);
       if (v.inventoryItem.requiresShipping !== wys) e.push(`${s}: ${wys ? 'bez wysyłki, a pole „Wysyłka” zaznaczone' : 'wymaga wysyłki, a pole „Wysyłka” puste'}`);

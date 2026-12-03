@@ -3,6 +3,7 @@
   Uruchom na sklepie: node definicje.js  (tworzy brakujące pola, istniejącym poprawia nazwę i opis).
   Opis działania: nagłówek terminy.js (wersja 1.12 – pula dzienna z porcjami od godziny).
 */
+try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
 const { polacz } = require('./polacz.js');
 
 const POLA = [

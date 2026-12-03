@@ -123,6 +123,8 @@ const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) got
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
 const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
+// Wariant-termin (SKU ODB-RRRRMMDD…) – wspólne dla kontrola.js i ilosci.js.
+const SKU_TERMINU = /^ODB-\d{8}/;
 
 const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
   id handle title
@@ -513,10 +515,11 @@ async function ustawStan(gql, inventoryItemId, lok, ile) {
   if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
 }
 
-module.exports = { synchronizuj, godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, BEZ_LIMITU };
+module.exports = { KOLEKCJE, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, BEZ_LIMITU };
 
 // ---- uruchomienie lokalne ----
 if (require.main === module) {
+  try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
   (async () => {
     const { gql, sklep } = await require('./polacz.js').polacz();
     console.log('Sklep: ' + sklep);
