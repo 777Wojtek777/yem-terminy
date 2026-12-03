@@ -27,11 +27,11 @@ Zmiana w Shopify (produkt, pole, cena) **nie wymaga** zmiany w repo – automat 
 | `sztuk_na_dzien` | `21` | pula na dzień, gdy nie ma porcji; **puste = bez limitu = 999** |
 | `daty_odbioru` | `2026-12-23` (lista dat) | oferta na konkretne dni (święta): wariant na dzień, bez godzin |
 | `zamowienia_do` | `2026-12-12` | ostatni dzień zamawiania oferty na dni (do 23:59) |
-| `wysylka` | zaznaczone | produkt można też wysłać (odbiór w cukierni zostaje); automat ustawia „wymaga wysyłki” we wszystkich terminach, `kontrola.js` pilnuje zgodności |
+| `wysylka` | zaznaczone | produkt z `swieta` lub `swieta-slone` trafia do osobnej oferty „Z wysyłką”. Automat ustawia „wymaga wysyłki” na wszystkich wariantach terminów, a `kontrola.js` sprawdza zgodność z polem. Dostępne metody i stawki pokazuje kasa Shopify. |
 | `sklad`, `alergeny`, `cena_za_kg` | | tylko wyświetlanie (rezerwacja, karty) |
 | `sztuk_na_godzine` | | stare, nieużywane |
 
-`wysylka` zaznaczone (Wojtek 2.12): finansjerki (klasyczna, różana, z nutą pomarańczy), Złocista drożdżówka, Cynamonki, piernik malinowy i staropolski (główna i świąteczna), wszystkie z `swieta-slone` (`dodaj-slone.js` zaznacza je sam).
+W ofercie „Z wysyłką” (3.12) są wszystkie produkty z `swieta-slone` oraz finansjerka pomarańczowa, piernik malinowy i piernik staropolski z `swieta`. Finansjerki klasyczna i różana są w ofercie głównej do odbioru osobistego. Kolekcje nadal służą automatowi do wystawiania wariantów. Zakres widoczny klientowi wynika z kolekcji oraz pola `yem.wysylka`.
 
 Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula − zostało).
 
@@ -42,7 +42,8 @@ Wariant ma pole `yem.pula` = ile sztuk ustawiono na ten termin (kupione = pula �
 - Bez porcji: **cała pula dnia dostępna od otwarcia** (od pierwszej godziny odbioru).
 - Z porcjami: o godzinie każdej partii jej sztuki dochodzą do dostępnej puli. Pula dnia to suma partii. Motyw przydziela sztuki od najwcześniejszej dostępnej partii. Jeśli do złożenia rezerwacji potrzeba też kolejnej partii, odbiór zaczyna się, gdy ta partia jest gotowa.
 - Jeśli wszystkie porcje zaplanowane na dzień wypadają po ostatniej godzinie odbioru, ten dzień jest niedostępny. Automat szuka najbliższego dostępnego dnia, jeśli w całym oknie nie ma terminu.
-- Tygodniowy kalendarz na głównej domyślnie zaznacza jutro i wyświetla dostępne wypieki. Jeśli jutro jest niedostępne, zaznacza pojutrze, o ile są wtedy wypieki. Wypieki dodaje się z listy dla wybranego dnia. Pod kalendarzem widać godziny odbioru i licznik do 22:00. Motyw podaje jeden wspólny odbiór od najwcześniejszej godziny, kiedy wszystkie wybrane sztuki są gotowe. Zmiana dnia czyści bieżący wybór wypieków. Żeby zamówić na oba dni, dodaj wypieki z każdego dnia osobno do wspólnego koszyka.
+- Tygodniowy kalendarz na głównej domyślnie zaznacza jutro i wyświetla dostępne wypieki. Jeśli jutro jest niedostępne, zaznacza pojutrze, o ile są wtedy wypieki. Pod datami widać godziny odbioru i licznik do 22:00. Motyw podaje jeden wspólny odbiór od najwcześniejszej godziny, kiedy wszystkie wybrane sztuki są gotowe. Zmiana dnia czyści bieżący wybór. Rezerwacja główna kieruje do kasy. Dla kolejnego dnia wróć do rezerwacji i wybierz nowy termin.
+- W ofercie „Z wysyłką” data oznacza termin przygotowania, a sposób dostawy wybiera klient w kasie Shopify. Wypieki do odbioru z głównej lub oferty świątecznej oraz wypieki do wysłania zamawia się oddzielnie. Produkty na różne terminy przygotowania w widoku „Z wysyłką” zamawia się osobno.
 - Automat utrzymuje warianty w oknie 3 dni od dziś bez niedziel. Przy jednym lub dwóch dniach odbioru w tygodniu dokłada najbliższy termin na każdy z tych dni. Strona główna pokazuje dwa najbliższe dni kalendarzowe. Motyw blokuje dodanie rezerwacji na jutro o 22:00 czasu Warszawy. Rezerwacje na pojutrze są dostępne, jeśli jest zapas, i przechodzą na tę samą granicę czasu po północy.
 
 ## 5. Warianty – SKU i wersje
@@ -80,18 +81,20 @@ Po każdej zmianie: `node YEM\kontrola.js` (0 błędów).
 
 ## 7. Motyw – co czyta
 
-- Strona główna: `templates/index.json` korzysta z `sections/yem-rezerwacja-glowna.liquid`. Dane produktów w JSON (`data-rez-dane`) zawierają SKU, id, stan, wersję, cenę wariantu i pola `yem.*`. `dostepnosc()` sumuje dostępne porcje po odjęciu sztuk w koszyku. `terminyDnia()` sprawdza zapas i godziny dla wybranego dnia, a `rozdziel()` przydziela sztuki od najwcześniejszej partii. Koszyk zapisuje `Odbiór`, `Miejsce odbioru` i ukryte `_Data odbioru` dla każdej pozycji.
+- Strona główna korzysta z `templates/index.json` i `sections/yem-rezerwacja-glowna.liquid`. Dane produktów w JSON (`data-rez-dane`) zawierają SKU, id, stan, wersję, cenę wariantu i pola `yem.*`. `dostepnosc()` sumuje dostępne porcje po odjęciu sztuk w koszyku. `terminyDnia()` sprawdza zapas i godziny dla wybranego dnia, a `rozdziel()` przydziela sztuki od najwcześniejszej partii. Rezerwacja zapisuje prywatne `_Odbiór`, `_Miejsce odbioru` i `_Data odbioru` na pozycjach Shopify.
 - `sections/yem-wypieki.liquid` + `snippets/yem-karta-wypieku.liquid` – karty oferty zwykłej i świątecznej. Na głównej karty pokazują ofertę. W ofercie świątecznej „Dodaj do rezerwacji” wysyła zdarzenie `yem:dodaj-wypiek`.
-- `sections/yem-koszyk.liquid` – koszyk: wariant, opcje wersji, właściwość „Odbiór”.
-- Strona świąteczna: `templates/index.swieta.json` (`/?view=swieta`) korzysta z `sections/yem-rezerwacja.liquid` z kalendarzem i ustawieniem „Odbiór bez godziny”.
+- Główna i świąteczna rezerwacja do odbioru dodają pozycje do zwykłego koszyka Shopify i otwierają kasę. Jeśli zwykły koszyk zawiera starszą pozycję wymagającą wysyłki, sklep otwiera najpierw koszyk.
+- `sections/yem-koszyk.liquid` pokazuje wariant, termin i możliwości realizacji. Termin czyta z `_Odbiór`, a w starszych koszykach z `Odbiór`; w razie braku właściwości pokazuje nazwę wariantu. W mieszanym koszyku przypomina o oddzielnym zamówieniu na wysyłkę.
+- `templates/index.swieta.json` (`/?view=swieta`) i `templates/index.wysylka.json` (`/?view=wysylka`) korzystają z `sections/yem-rezerwacja.liquid`. Pierwszy widok pokazuje produkty świąteczne tylko do odbioru. Drugi pokazuje oznaczone produkty z `swieta` i `swieta-slone` i uruchamia osobną kasę przez Storefront API `cartCreate`, przekazując warianty, ilości i termin na pozycjach.
+- Na Shopify Basic odbiór i wysyłka części pozycji wymagają dwóch zamówień. Odbiór osobisty i stawki wysyłki zależą od ustawień Shopify. Dostępność Kuriera InPost i Paczkomatu potwierdzaj w kasie dla wybranego adresu i zamówienia.
 
 ## 8. Uwagi i pułapki
 
-- `node YEM\terminy.js` bez `-r ./_nowy-env.js` łączy się ze **starym** sklepem (`.env.shopify`). `ilosci.js` i `kontrola.js` same biorą nowy.
+- Aktualny sklep to `g3cq0w-rk`. Lokalny profil połączenia ustawia `_nowy-env.js` na podstawie `.env.shopify-nowy`. Przebieg próbny w folderze `YEM` można jawnie uruchomić przez `node -r ./_nowy-env.js terminy.js --proba`.
 - Alergeny i skład można podać na wariancie. Przy braku pola na wariancie motyw korzysta z danych produktu. Uzupełnij pola na wariantach danej wersji, gdy jej alergeny lub skład różnią się od danych produktu.
 - Domyślnie każda wersja ma osobną pulę. Dla produktów z dzienną wspólną pulą `yem.pula_polowek` liczba jest podana w połówkach. Shopify liczy całe pierniki jako zestawy dwóch połówek z tego samego dnia, więc oba rozmiary korzystają z jednego stanu.
 - Łańcuch w chmurze: każdy przebieg czeka do pełnej godziny (+5 min) i uruchamia kolejny; cron (:07, :37) tylko wznawia przerwany łańcuch. Sekrety: `SHOPIFY_STORE`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` w ustawieniach repo.
-- Zamówienie dla pani: pozycja = produkt, wariant („03.12 (cz) gotowe od 11:00 / pół”), ilość, cena, właściwości „Odbiór” i „Miejsce odbioru”.
+- Zamówienie dla pani zawiera produkt, wariant (np. „03.12 (cz) gotowe od 11:00 / pół”), ilość, cenę i dane terminu zapisane przy pozycjach. Sposób realizacji zamówienia z oferty „Z wysyłką” sprawdzaj w Shopify.
 - Pliki pomocnicze: `definicje.js` (opisy pól w adminie). Komendy: sekcja 9 „Obsługa krok po kroku”.
 
 ## 9. Obsługa krok po kroku
@@ -124,7 +127,7 @@ Komendy `ilosci.js` i `kontrola.js` uruchamiaj w folderze `eko mag`. Nazwa wypie
 
 **f) Zmiana logiki** (kod `terminy.js` / `kontrola.js` / workflow): w `YEM\` → edycja → `node -r ./_nowy-env.js terminy.js --proba` → `node kontrola.js` → `git add <konkretne pliki>` (NIGDY `git add .`: repo jest publiczne, a obok leżą prywatne notatki i maile) → `git commit` → `git push` → `gh run list -R 777Wojtek777/yem-terminy -L 3`.
 
-**g) Pułapka:** `terminy.js` bez `-r ./_nowy-env.js` łączy się ze starym sklepem (`polacz.js` czyta `.env.shopify`). `ilosci.js` i `kontrola.js` same biorą nowy sklep.
+**g) Profil połączenia:** `_nowy-env.js` ustawia dane aktualnego sklepu dla lokalnych poleceń. Sam moduł `polacz.js`, uruchomiony bez zmiennych Shopify, czyta starszy plik `.env.shopify`.
 
 **h) Błąd `kontrola.js` albo czerwony przebieg w chmurze:** przeczytaj komunikat (`gh run view <id> --log-failed`), nie zmieniaj na ślepo. `node -r ./_nowy-env.js terminy.js --proba` (w `YEM\`) pokaże różnice. Popraw pole albo stan przez `ilosci.js`, potem znów `node YEM\kontrola.js`.
 
