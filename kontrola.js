@@ -4,13 +4,13 @@
 
   Sprawdza każdy produkt z kolekcji wypieki / swieta / swieta-slone (aktywny – błędy, szkic – pomijany):
   - terminy (warianty „Odbiór”) zgadzają się z polami produktu: są wszystkie, których produkt chce, i nie ma nadmiarowych,
-  - każdy termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, „wymaga wysyłki” zgodnie z polem yem.wysylka, pole yem.pula, zostało ≤ pula,
+  - każdy termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, typ fizyczny zgodny z regułą odbioru i wysyłki, pole yem.pula, zostało ≤ pula,
   - cena: ta sama wersja (np. „pół / bez glutenu”) ma tę samą cenę w każdym terminie,
   - alergeny: ta sama wersja ma tę samą wartość pola yem.alergeny w każdym terminie,
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
 */
 try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
-const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, KOLEKCJE, slug, SKU_TERMINU } = require('./terminy.js');
+const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, KOLEKCJE, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
 const OPCJA = 'Odbiór';
 
 const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
@@ -32,7 +32,7 @@ async function kontrola(gql, log = console.log) {
   for (const k of KOLEKCJE) for (let po = null; ;) {
     const c = (await gql(Q, { k, po })).collectionByHandle;
     if (!c) break;
-    for (const p of c.products.nodes) produkty.set(p.id, p);
+    for (const p of c.products.nodes) if (!produkty.has(p.id)) produkty.set(p.id, { ...p, kolekcja: k });
     if (!c.products.pageInfo.hasNextPage) break;
     po = c.products.pageInfo.endCursor;
   }
@@ -45,7 +45,7 @@ async function kontrola(gql, log = console.log) {
     aktywne++;
     const e = [];
     const W = p.variants.nodes;
-    const wys = !!(p.wysylka && p.wysylka.value === 'true');
+    const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
     if (!p.options.some(o => o.name === OPCJA)) e.push('brak opcji „Odbiór” (terminy.js doda ją przy najbliższym przebiegu)');
     const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
     const wersje = [...new Set(W.map(wersjaV))];
@@ -86,7 +86,7 @@ async function kontrola(gql, log = console.log) {
       if (!SKU_TERMINU.test(v.sku || '')) e.push(`${v.title}: SKU „${s}” nie jest terminem`);
       if (!v.inventoryItem.tracked) e.push(`${s}: stan nieśledzony`);
       if (v.inventoryPolicy !== 'DENY') e.push(`${s}: sprzedaż bez stanu włączona`);
-      if (v.inventoryItem.requiresShipping !== wys) e.push(`${s}: ${wys ? 'bez wysyłki, a pole „Wysyłka” zaznaczone' : 'wymaga wysyłki, a pole „Wysyłka” puste'}`);
+      if (v.inventoryItem.requiresShipping !== wys) e.push(`${s}: typ produktu powinien być ${wys ? 'fizyczny' : 'niefizyczny'}`);
       const pula = v.pula && v.pula.value != null ? parseInt(v.pula.value, 10) : null;
       if (pula === null && oczek.has(v.sku)) e.push(`${s}: brak pola yem.pula`);
       if (pula !== null && v.inventoryQuantity > pula) e.push(`${s}: zostało ${v.inventoryQuantity} > pula ${pula}`);

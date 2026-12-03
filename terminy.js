@@ -123,6 +123,8 @@ const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) got
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
 const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
+// Fizyczne wypieki z głównej korzystają z natywnego odbioru. O wysyłce decydują stawki rynku.
+const WYMAGA_WYSYLKI = (produkt, kolekcja) => kolekcja === 'wypieki' || produkt.wysylka?.value === 'true';
 // Wariant-termin (SKU ODB-RRRRMMDD…) – wspólne dla kontrola.js i ilosci.js.
 const SKU_TERMINU = /^ODB-\d{8}/;
 
@@ -234,7 +236,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     for (let po = null; ;) {
       const c = (await gql(Q_PRODUKTY, { k: kolekcja, po })).collectionByHandle;
       if (!c) { log(`Brak kolekcji „${kolekcja}”, pomijam`); break; }
-      for (const p of c.products.nodes) if (!byly.has(p.id)) { byly.add(p.id); produkty.push(p); }
+      for (const p of c.products.nodes) if (!byly.has(p.id)) { byly.add(p.id); produkty.push({ ...p, kolekcja }); }
       if (!c.products.pageInfo.hasNextPage) break;
       po = c.products.pageInfo.endCursor;
     }
@@ -255,8 +257,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
 
   async function jedenProdukt(p) {
     const cena = p.variants.nodes[0].price;
-    // Pole „Wysyłka” (yem.wysylka): zaznaczone = każdy termin „wymaga wysyłki” (paczka albo odbiór w cukierni), puste = tylko odbiór.
-    const wys = !!(p.wysylka && p.wysylka.value === 'true');
+    const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
     let { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
     let warianty = p.variants.nodes;
     const opcja = p.options.find(o => o.name === OPCJA);
@@ -433,7 +434,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     }
     zm.usuniete = doUsuniecia.length;
 
-    // Wysyłka: pozostałe terminy zgodne z polem „Wysyłka” (zmiana pola przestawia wszystkie istniejące terminy).
+    // Ustaw typ fizyczny również na istniejących terminach bez zmiany ich stanów.
     const wysylkaDo = warianty.filter(v => !doUsuniecia.includes(v) && v.inventoryItem && v.inventoryItem.requiresShipping !== undefined && v.inventoryItem.requiresShipping !== wys)
       .map(v => ({ id: v.id, inventoryItem: { requiresShipping: wys } }));
     if (wysylkaDo.length && !proba) {
@@ -453,7 +454,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
         if (r.userErrors.length) log(`${p.title}: nie usunięto pustych wartości opcji ${JSON.stringify(r.userErrors)}`);
       }
     }
-    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''}${zm.nazwy ? ' / nazwy ' + zm.nazwy : ''}${zm.wysylka ? ' / wysyłka ' + (wys ? 'tak ' : 'nie ') + zm.wysylka : ''} (${opis})`;
+    return `${p.title}: +${zm.dodane} / −${zm.usuniete}${zm.sledzenie ? ' / śledzenie ' + zm.sledzenie : ''}${zm.nazwy ? ' / nazwy ' + zm.nazwy : ''}${zm.wysylka ? ' / fizyczny ' + (wys ? 'tak ' : 'nie ') + zm.wysylka : ''} (${opis})`;
   }
 }
 
@@ -515,7 +516,7 @@ async function ustawStan(gql, inventoryItemId, lok, ile) {
   if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
 }
 
-module.exports = { KOLEKCJE, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, BEZ_LIMITU };
+module.exports = { KOLEKCJE, WYMAGA_WYSYLKI, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, BEZ_LIMITU };
 
 // ---- uruchomienie lokalne ----
 if (require.main === module) {
