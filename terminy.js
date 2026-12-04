@@ -123,13 +123,13 @@ const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) got
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
 const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
-// Fizyczne wypieki z głównej korzystają z natywnego odbioru. O wysyłce decydują stawki rynku.
-const WYMAGA_WYSYLKI = (produkt, kolekcja) => kolekcja === 'wypieki' || produkt.wysylka?.value === 'true';
+// Natywny odbiór wymaga fizycznych wariantów aktywnej oferty. O wysyłce decydują stawki rynku.
+const WYMAGA_WYSYLKI = (produkt, kolekcja) => produkt.status === 'ACTIVE' || kolekcja === 'wypieki' || produkt.wysylka?.value === 'true';
 // Wariant-termin (SKU ODB-RRRRMMDD…) – wspólne dla kontrola.js i ilosci.js.
 const SKU_TERMINU = /^ODB-\d{8}/;
 
 const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
-  id handle title
+  id handle title status
   options{ id name optionValues{ id name hasVariants } }
   godziny: metafield(namespace:"yem", key:"godziny_odbioru"){ value }
   porcje: metafield(namespace:"yem", key:"porcje"){ value }

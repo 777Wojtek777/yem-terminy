@@ -4,7 +4,7 @@
 
   Sprawdza każdy produkt z kolekcji wypieki / swieta / swieta-slone (aktywny – błędy, szkic – pomijany):
   - terminy (warianty „Odbiór”) zgadzają się z polami produktu: są wszystkie, których produkt chce, i nie ma nadmiarowych,
-  - każdy termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, typ fizyczny zgodny z regułą odbioru i wysyłki, pole yem.pula, zostało ≤ pula,
+  - każdy aktywny termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, fizyczny wariant dla odbioru Shopify, pole yem.pula, zostało ≤ pula,
   - cena: ta sama wersja (np. „pół / bez glutenu”) ma tę samą cenę w każdym terminie,
   - alergeny: ta sama wersja ma tę samą wartość pola yem.alergeny w każdym terminie,
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
