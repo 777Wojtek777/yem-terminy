@@ -10,9 +10,9 @@ const POLA = [
   { key: 'godziny_odbioru', name: 'Godziny odbioru', type: 'single_line_text_field',
     description: 'Dni i pełne godziny odbioru, np. „pn 15-18; wt-pt 9-18; sb 10-12”. Puste = godziny sklepu.' },
   { key: 'porcje', name: 'Porcje (od godziny = sztuk)', type: 'single_line_text_field',
-    description: 'Ile sztuk jest gotowych od której godziny, np. „9=12; 11=12; 13=12”. Osobno na dni: „pt 9=24; sb 10=24”. Puste = pula na cały dzień (pole niżej) albo bez limitu.' },
+    description: 'Ile sztuk jest gotowych od której godziny, np. „9=12; 11=12; 13=12”. Osobno na dni: „pt 9=24; sb 10=24”. Puste = pula na cały dzień z pola poniżej.' },
   { key: 'sztuk_na_dzien', name: 'Sztuk na dzień (pula)', type: 'number_integer',
-    description: 'Pula na cały dzień, gdy nie ma porcji; dla oferty na konkretne dni – limit na każdy dzień. Puste = bez limitu. Stan konkretnego dnia zmieniasz w wariantach.' },
+    description: 'Pula na wariant dla każdego nowego terminu bez porcji. Puste = 49 sztuk. Pulę już wystawionego dnia lub świątecznej kopii zmieniasz przy wariancie.' },
   { key: 'daty_odbioru', name: 'Daty odbioru (oferta na konkretne dni)', type: 'list.date',
     description: 'Tylko dla ofert typu święta: dni odbioru (bez wyboru godziny). Puste = zwykły wypiek (3 dni naprzód).' },
   { key: 'zamowienia_do', name: 'Zamówienia do (oferta na konkretne dni)', type: 'date',
@@ -24,7 +24,7 @@ const POLA = [
   { key: 'alergeny', name: 'Alergeny', type: 'multi_line_text_field',
     description: 'Np. gluten, jaja, mleko. Pokazywane w rezerwacji przed zapłatą.' },
   { key: 'wysylka', name: 'Wysyłka (też paczką)', type: 'boolean',
-    description: 'Zaznaczone = produkt można też wysłać (odbiór w cukierni zostaje). Automat ustawia „wymaga wysyłki” we wszystkich terminach.' },
+    description: 'Zaznacz tylko osobne świąteczne kopie do wysyłki. Pole kwalifikuje produkt do stawek InPost. Odbiór zależy od lokalizacji stanu.' },
 ];
 
 (async () => {

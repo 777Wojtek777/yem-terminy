@@ -10,7 +10,7 @@
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
 */
 try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
-const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
+const { terminyProduktu, oknoRezerwacji, zaplanowanePule, wariantyPolowek, powiazaniePolowek, KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
 const OPCJA = 'Odbiór';
 
 const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
@@ -19,6 +19,7 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
   porcje: metafield(namespace:"yem", key:"porcje"){ value }
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
+  puleTerminow: metafield(namespace:"yem", key:"pule_terminow"){ value }
   pulaPolowek: metafield(namespace:"yem", key:"pula_polowek"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
   wysylka: metafield(namespace:"yem", key:"wysylka"){ value }
@@ -80,9 +81,13 @@ async function kontrola(gql, log = console.log) {
     const wersje = [...new Set(W.map(wersjaV))];
     const { chce } = terminyProduktu(p, okno, +d0, () => {});
     const wspolnaPula = p.pulaPolowek?.value != null;
+    let plan = {};
+    try { plan = zaplanowanePule(p); } catch (blad) { e.push(blad.message); }
     const oczek = new Map();
     for (const [s, t] of chce) for (const w of wersje) {
-      oczek.set(w ? s + '/' + slug(w) : s, wspolnaPula && slug(w) === 'caly' ? { ...t, ile: Math.floor(t.ile / 2) } : t);
+      const sku = w ? s + '/' + slug(w) : s;
+      const pula = plan[wspolnaPula ? s : sku] ?? t.ile;
+      oczek.set(sku, { ...t, ile: wspolnaPula && slug(w) === 'caly' ? Math.floor(pula / 2) : pula });
     }
     if (wspolnaPula) {
       if (p.porcje?.value || p.daty?.value || !/^\d+$/.test(p.pulaPolowek.value)) e.push('wspólna pula wymaga dziennych terminów bez porcji');

@@ -132,6 +132,16 @@ const WYMAGA_WYSYLKI = (produkt, kolekcja) => produkt.status === 'ACTIVE' || kol
 // Wariant-termin (SKU ODB-RRRRMMDD…) – wspólne dla kontrola.js i ilosci.js.
 const SKU_TERMINU = /^ODB-\d{8}/;
 
+function zaplanowanePule(p) {
+  if (!p.puleTerminow?.value) return {};
+  const pule = JSON.parse(p.puleTerminow.value);
+  if (pule === null || typeof pule !== 'object' || Array.isArray(pule) ||
+      !Object.entries(pule).every(([sku, ile]) => SKU_TERMINU.test(sku) && Number.isSafeInteger(ile) && ile >= 0)) {
+    throw new Error('Nieprawidłowe zaplanowane pule terminów.');
+  }
+  return pule;
+}
+
 const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
   id handle title status tags
   options{ id name optionValues{ id name hasVariants } }
@@ -139,6 +149,7 @@ const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k)
   porcje: metafield(namespace:"yem", key:"porcje"){ value }
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
   sztukDzien: metafield(namespace:"yem", key:"sztuk_na_dzien"){ value }
+  puleTerminow: metafield(namespace:"yem", key:"pule_terminow"){ value }
   pulaPolowek: metafield(namespace:"yem", key:"pula_polowek"){ value }
   zamowieniaDo: metafield(namespace:"yem", key:"zamowienia_do"){ value }
   wysylka: metafield(namespace:"yem", key:"wysylka"){ value }
@@ -275,6 +286,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     const cena = p.variants.nodes[0].price;
     const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
     let { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
+    const pulePlanowane = zaplanowanePule(p);
     let warianty = p.variants.nodes;
     const opcja = p.options.find(o => o.name === OPCJA);
     const wspolnaPula = p.pulaPolowek?.value != null;
@@ -292,18 +304,19 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       const [s, t] = pierwszy;
       const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title');
       const skuV = v => { const k = wersjaV(v).map(o => o.value).join(' / '); return k ? s + '/' + slug(k) : s; };
+      const pulaV = v => pulePlanowane[skuV(v)] ?? t.ile;
       if (!proba) {
         const r = (await gql(`mutation($id:ID!,$o:[OptionCreateInput!]!){ productOptionsCreate(productId:$id, options:$o, variantStrategy:LEAVE_AS_IS){ userErrors{message} } }`,
           { id: p.id, o: [{ name: OPCJA, position: 1, values: [{ name: t.nazwa }] }] })).productOptionsCreate;
         if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
         const u = (await gql(`mutation($p:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$p, variants:$v){ userErrors{message} } }`,
-          { p: p.id, v: warianty.map(v => ({ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: skuV(v), tracked: true, requiresShipping: wys }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(t.ile) }] })) })).productVariantsBulkUpdate;
+          { p: p.id, v: warianty.map(v => ({ id: v.id, inventoryPolicy: 'DENY', inventoryItem: { sku: skuV(v), tracked: true, requiresShipping: wys }, metafields: [{ namespace: 'yem', key: 'pula', type: 'number_integer', value: String(pulaV(v)) }] })) })).productVariantsBulkUpdate;
         if (u.userErrors.length) throw new Error(JSON.stringify(u.userErrors));
-        for (const v of warianty) await ustawStan(gql, v.inventoryItem.id, lok, t.ile);
+        for (const v of warianty) await ustawStan(gql, v.inventoryItem.id, lok, pulaV(v));
       }
       warianty = warianty.map(v => ({ ...v, sku: skuV(v), title: [t.nazwa, ...wersjaV(v).map(o => o.value)].join(' / '),
-        selectedOptions: [{ name: OPCJA, value: t.nazwa }, ...wersjaV(v)], inventoryQuantity: t.ile,
-        inventoryItem: { ...v.inventoryItem, tracked: true, requiresShipping: wys }, pula: { value: String(t.ile) } }));
+        selectedOptions: [{ name: OPCJA, value: t.nazwa }, ...wersjaV(v)], inventoryQuantity: pulaV(v),
+        inventoryItem: { ...v.inventoryItem, tracked: true, requiresShipping: wys }, pula: { value: String(pulaV(v)) } }));
       zm.dodane += warianty.length;
     }
 
@@ -327,7 +340,9 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
     for (const [s, t] of chceTermin) for (const [k, w] of wersje) {
       const rozmiar = slug(k);
       const caly = wspolnaPula && rozmiar === 'caly';
-      chce.set(k ? s + '/' + rozmiar : s, { ...t, ...w, wersja: k, ile: caly ? Math.floor(t.ile / 2) : t.ile, caly });
+      const sku = k ? s + '/' + rozmiar : s;
+      const pula = pulePlanowane[wspolnaPula ? s : sku] ?? t.ile;
+      chce.set(sku, { ...t, ...w, wersja: k, ile: caly ? Math.floor(pula / 2) : pula, caly });
     }
     const kombinacja = (nazwa, opts) => [nazwa, ...opts.map(o => o.value)].join('|');
     const wersjaWariantu = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
@@ -532,7 +547,7 @@ async function ustawStan(gql, inventoryItemId, lok, ile) {
   if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
 }
 
-module.exports = { KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, DOMYSLNA_PULA };
+module.exports = { KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, zaplanowanePule, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, DOMYSLNA_PULA };
 
 // ---- uruchomienie lokalne ----
 if (require.main === module) {
