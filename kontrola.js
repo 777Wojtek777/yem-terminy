@@ -10,11 +10,11 @@
   - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
 */
 try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
-const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, KOLEKCJE, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
+const { terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
 const OPCJA = 'Odbiór';
 
 const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
-  id title handle status options{ name }
+  id title handle status tags options{ name }
   godziny: metafield(namespace:"yem", key:"godziny_odbioru"){ value }
   porcje: metafield(namespace:"yem", key:"porcje"){ value }
   daty: metafield(namespace:"yem", key:"daty_odbioru"){ value }
@@ -27,12 +27,19 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
     alergeny: metafield(namespace:"yem", key:"alergeny"){ value } } }
 } } } }`;
 
+const Q_STANY = `query($id:ID!){ product(id:$id){ variants(first:250){ nodes{ sku inventoryItem{
+  inventoryLevels(first:10){ pageInfo{hasNextPage} nodes{ location{id} } }
+} } } } }`;
+
 async function kontrola(gql, log = console.log) {
   const produkty = new Map();
-  for (const k of KOLEKCJE) for (let po = null; ;) {
+  for (const k of [...KOLEKCJE, ...KOLEKCJE_WYSYLKI]) for (let po = null; ;) {
     const c = (await gql(Q, { k, po })).collectionByHandle;
     if (!c) break;
-    for (const p of c.products.nodes) if (!produkty.has(p.id)) produkty.set(p.id, { ...p, kolekcja: k });
+    for (const p of c.products.nodes) {
+      if (!produkty.has(p.id)) produkty.set(p.id, { ...p, kolekcja: k, kolekcje: [] });
+      produkty.get(p.id).kolekcje.push(k);
+    }
     if (!c.products.pageInfo.hasNextPage) break;
     po = c.products.pageInfo.endCursor;
   }
@@ -46,6 +53,21 @@ async function kontrola(gql, log = console.log) {
     const e = [];
     const W = p.variants.nodes;
     const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
+    const kopiaWysylkowa = p.kolekcje.some(k => KOLEKCJE_WYSYLKI.includes(k));
+    const podzielonaPula = p.tags.includes(REZERWACJE_RECZNE);
+    if (kopiaWysylkowa && !podzielonaPula) e.push('brak oznaczenia podzielonej puli');
+    if (podzielonaPula || kopiaWysylkowa) {
+      if (p.kolekcje.includes('wypieki') || (kopiaWysylkowa && p.kolekcje.length !== 1)) e.push('produkt należy do niezgodnych kolekcji');
+      if ((p.wysylka?.value === 'true') !== kopiaWysylkowa) e.push('pole wysyłka nie odpowiada kolekcji');
+      const lokalizacja = kopiaWysylkowa ? LOKALIZACJA_WYSYLKI : LOKALIZACJA_ODBIORU;
+      const { product } = await gql(Q_STANY, { id: p.id });
+      for (const v of product.variants.nodes) {
+        const poziomy = v.inventoryItem.inventoryLevels;
+        if (poziomy.pageInfo.hasNextPage || poziomy.nodes.length !== 1 || poziomy.nodes[0].location.id !== lokalizacja) {
+          e.push(`${v.sku}: wariant musi być przypisany wyłącznie do właściwej lokalizacji`);
+        }
+      }
+    }
     if (!p.options.some(o => o.name === OPCJA)) e.push('brak opcji „Odbiór” (terminy.js doda ją przy najbliższym przebiegu)');
     const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
     const wersje = [...new Set(W.map(wersjaV))];

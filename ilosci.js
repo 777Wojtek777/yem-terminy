@@ -3,7 +3,7 @@
 
   Jak to działa w sklepie (terminy liczy terminy.js, ten skrypt tylko czyta i zmienia ilości):
   - Każdy termin odbioru to osobny wariant produktu ze swoim stanem magazynowym:
-      ODB-20261202          – cały dzień (pula dnia z pola „sztuk_na_dzien”; pole puste = bez limitu = 999),
+      ODB-20261202          – cały dzień (pula dnia z pola „sztuk_na_dzien”; pole puste = domyślnie 49),
       ODB-20261202-P11      – porcja gotowa od 11:00 (z pola „porcje”, np. „9=12; 11=12; 13=12”),
       …/caly, …/pol         – terminy poszczególnych wersji (cały / pół).
   - Pole „pula_polowek” włącza wspólną pulę na dzień: /pol ma stan w połówkach, a Shopify liczy dostępność /caly z dwóch połówek.
@@ -11,7 +11,7 @@
     Na dziś klient kupuje do ostatniej godziny odbioru (godzina, która minęła, znika z kalendarza).
   - Przy każdym terminie: pula = ile ustawiono (pole wariantu yem.pula), kupione = pula − zostało,
     zostało = ile jeszcze można kupić (stan „available”), nieodebrane = kupione, jeszcze niewydane (stan „committed”).
-    Zamówienie zdejmuje „zostało” samo (Shopify). 999 = bez limitu.
+    Zamówienie zdejmuje „zostało” samo (Shopify). Domyślna pula bez ustawienia wynosi 49.
   - terminy.js (co godzinę) dokłada nowe dni z pól produktu i NIE zmienia pul dni, które już są.
     Dlatego: zmiana na jeden dzień = pula tego terminu; zmiana na stałe = pole produktu (działa na kolejne dni).
   - Pani zmienia tylko liczby. Godziny porcji są takie, jakie podała; nowe godziny (gdy pani je poda) wpisuje AI z --godziny.
@@ -30,11 +30,11 @@
     node ilosci.js sernik waniliowy na-stale sklad pół bez glutenu "twaróg, jaja…" --tak    skład wersji (tak samo)
     node ilosci.js cynamon na-stale porcje "9=24; 11=12" --tak  liczby porcji na kolejne dni (godziny bez zmian)
     node ilosci.js cynamon na-stale porcje "pn 15=12; wt-pt 9=12, 11=12" --godziny --tak   nowe godziny (gdy pani je poda)
-    node ilosci.js drożdżówka z malinami na-stale sztuk 30 --tak  pole „sztuk_na_dzien” (albo: sztuk brak = bez limitu, 999)
+    node ilosci.js drożdżówka z malinami na-stale sztuk 30 --tak  pole „sztuk_na_dzien” (albo: sztuk brak = domyślnie 49)
     node ilosci.js cynamonki na-stale godziny "pn 15-18; wt-pt 9-18; sb 10-12" --godziny --tak   pole „godziny_odbioru” (gdy pani poda)
 */
 try { require('./_nowy-env.js'); } catch (e) { /* w GitHub Actions dane sklepu są w zmiennych środowiska */ }
-const { porcjeZTekstu, godzinyZTekstu, terminyProduktu, oknoRezerwacji, BEZ_LIMITU, DOMYSLNE_GODZINY, KOLEKCJE, slug, SKU_TERMINU } = require('./terminy.js');
+const { porcjeZTekstu, godzinyZTekstu, terminyProduktu, oknoRezerwacji, DOMYSLNE_GODZINY, KOLEKCJE, slug, SKU_TERMINU } = require('./terminy.js');
 
 const bezPl = t => String(t).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -81,12 +81,12 @@ const opisStanu = (v, wspolnaPula = false) => {
     const nieodebrane = s.zarezerwowane ? ` · nieodebrane ${s.zarezerwowane}` : '';
     return `pula ${s.pula} połówek · kupione ${s.kupione}${nieodebrane} · zostało ${s.dostepne} połówek (lub ${Math.floor(s.dostepne / 2)} całych)`;
   }
-  if (!s) return 'bez limitu (nieśledzony – terminy.js ustawi 999)';
-  return `pula ${s.pula}${s.pula === BEZ_LIMITU ? ' (bez limitu)' : ''} · kupione ${s.kupione} · zostało ${s.dostepne}` + (s.zarezerwowane ? ` (nieodebrane ${s.zarezerwowane})` : '');
+  if (!s) return 'stan nieśledzony – terminy.js ustawi pulę terminu';
+  return `pula ${s.pula} · kupione ${s.kupione} · zostało ${s.dostepne}` + (s.zarezerwowane ? ` (nieodebrane ${s.zarezerwowane})` : '');
 };
-// Jak produkt jest sprzedawany (z pól produktu): pula dnia albo porcje od godziny; bez limitu = 999 i wszystko od otwarcia.
+// Jak produkt jest sprzedawany (z pól produktu): pula dnia albo porcje od godziny; domyślnie 49 i wszystko od otwarcia.
 const pola = p => {
-  let pula = p.sztukDzien?.value ? p.sztukDzien.value + ' szt./dzień' : 'bez limitu (999)';
+  let pula = p.sztukDzien?.value ? p.sztukDzien.value + ' szt./dzień' : 'domyślnie 49';
   if (p.pulaPolowek) pula = p.pulaPolowek.value + ' połówek/dzień (wspólna pula)';
   if (p.daty && p.daty.value) return `konkretne dni: ${p.daty.value} | pula: ${pula} | zamówienia do: ${(p.zamowieniaDo && p.zamowieniaDo.value) || '–'}`;
   const godz = (p.godziny && p.godziny.value) ? p.godziny.value : `godziny sklepu (${DOMYSLNE_GODZINY})`;
@@ -296,7 +296,7 @@ async function naStale(gql, p, a, tak, godziny) {
   } else if (pole === 'sztuk') {
     klucz = wspolnaPula ? 'pula_polowek' : 'sztuk_na_dzien'; typ = 'number_integer';
     if (wspolnaPula && !/^\d+$/.test(wartosc)) throw new Error('Podaj liczbę połówek na dzień.');
-    if (wartosc !== 'brak' && !/^\d+$/.test(wartosc)) throw new Error('Podaj liczbę albo „brak” (bez limitu = 999).');
+    if (wartosc !== 'brak' && !/^\d+$/.test(wartosc)) throw new Error('Podaj liczbę albo „brak” (domyślnie 49).');
     nowa = wartosc === 'brak' ? '' : wartosc;
   } else if (pole === 'godziny') {
     klucz = 'godziny_odbioru'; typ = 'single_line_text_field';

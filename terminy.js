@@ -5,7 +5,7 @@
   - „ODB-20261202-P11” – PORCJA dnia gotowa od 11:00 (np. 12 szt.). Klient odbierający o 11:00 lub później
     może brać z każdej porcji gotowej do tej godziny; wcześniejsze godziny widzą tylko wcześniejsze porcje.
     Porcja zaplanowana przed otwarciem = dostępna od otwarcia (np. pn od 15:00).
-  - „ODB-20261202” – CAŁY DZIEŃ: pula na dzień (stan = sztuki); bez limitu = pula 999.
+  - „ODB-20261202” – CAŁY DZIEŃ: pula na dzień (stan = sztuki); domyślnie pula 49.
   - „ODB-20261202-11” – stary format (sztuki na jedną godzinę) – już nie tworzony, usuwany przy synchronizacji.
 
   Co robi jedno uruchomienie (co godzinę, nic nie zdubluje):
@@ -14,17 +14,17 @@
   - dokłada brakujące warianty, usuwa warianty spoza okna, usuwa nieużywane wartości opcji.
   Stanów istniejących wariantów nie zmienia, więc sprzedane sztuki i ręczne poprawki pani zostają.
   Każdy wariant terminu ma śledzony stan i pole wariantu yem.pula = ile sztuk ustawiono na ten termin
-  (kupione = pula − dostępne). Bez limitu = 999 (BEZ_LIMITU), żeby pani widziała liczbę i mogła ją zmniejszyć.
+  (kupione = pula − dostępne). Przy braku limitu od pani obowiązuje domyślna pula 49.
 
   Ustawienia w produkcie (metapola yem.*, pani zmienia je w adminie). Brak/błąd danych NIGDY nie blokuje:
   - godziny_odbioru: np. „pn 15-18; wt-pt 9-18; sb 10-12” (pełne godziny odbioru, od-do włącznie);
     puste = godziny sklepu (DOMYSLNE_GODZINY). Dni bez godzin = tego dnia produktu nie ma.
   - porcje: np. „9=12; 11=12; 13=12” (od 9:00 12 szt., od 11:00 kolejne 12…), można osobno na dni:
     „pt 9=24; sb 10=24”. Puste/błędne = cały dzień bez porcji (pula albo bez limitu).
-  - sztuk_na_dzien: pula na cały dzień, gdy nie ma porcji; puste = bez limitu (999).
+  - sztuk_na_dzien: pula na cały dzień, gdy nie ma porcji; puste = domyślnie 49.
   Oferta na konkretne dni (np. święta):
   - daty_odbioru: lista dat; wtedy wariant na każdy dzień („23.12 (śr)”), bez godzin, limit = sztuk_na_dzien
-    (puste = bez limitu, 999),
+    (puste = domyślnie 49),
   - zamowienia_do: ostatni dzień zamawiania (np. 2026-12-12); później terminy znikają.
   Pole sztuk_na_godzine jest już nieużywane.
 
@@ -35,7 +35,7 @@
 const OPCJA = 'Odbiór';
 const DOMYSLNE_GODZINY = 'pn 15-18; wt-pt 9-18; sb 10-12';
 const DOMYSLNE_SZTUK = 99; // zostawione dla zgodności (definicje.js)
-const BEZ_LIMITU = 999; // „bez limitu” = pula 999 (śledzona, pani może ją zmniejszyć)
+const DOMYSLNA_PULA = 49;
 const DNI_NAPRZOD = 3;
 const DNI = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
 const ALIASY = { sr: 3, 'śr': 3, czw: 4, sob: 6, so: 6, niedz: 0 };
@@ -123,13 +123,17 @@ const nazwaPorcji = (d, h) => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]}) got
 const skuDnia = d => `ODB-${d.rok}${dwa(d.mies)}${dwa(d.dzien)}`;
 const nazwaDnia = d => `${dwa(d.dzien)}.${dwa(d.mies)} (${DNI[d.dt]})`;
 const KOLEKCJE = ['wypieki', 'swieta', 'swieta-slone'];
+const KOLEKCJE_WYSYLKI = ['swieta-wysylka-slodkie', 'swieta-wysylka-slone'];
+const REZERWACJE_RECZNE = 'yem-swieta-podzielona-pula';
+const LOKALIZACJA_ODBIORU = 'gid://shopify/Location/112445653372';
+const LOKALIZACJA_WYSYLKI = 'gid://shopify/Location/112617324924';
 // Natywny odbiór wymaga fizycznych wariantów aktywnej oferty. O wysyłce decydują stawki rynku.
 const WYMAGA_WYSYLKI = (produkt, kolekcja) => produkt.status === 'ACTIVE' || kolekcja === 'wypieki' || produkt.wysylka?.value === 'true';
 // Wariant-termin (SKU ODB-RRRRMMDD…) – wspólne dla kontrola.js i ilosci.js.
 const SKU_TERMINU = /^ODB-\d{8}/;
 
 const Q_PRODUKTY = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
-  id handle title status
+  id handle title status tags
   options{ id name optionValues{ id name hasVariants } }
   godziny: metafield(namespace:"yem", key:"godziny_odbioru"){ value }
   porcje: metafield(namespace:"yem", key:"porcje"){ value }
@@ -154,7 +158,7 @@ const liczba = mf => {
 function terminyProduktu(p, okno, dzisNr, log) {
   const chce = new Map();
   const pulaPola = liczba(p.pulaPolowek ?? p.sztukDzien);
-  const pula = pulaPola === null ? BEZ_LIMITU : pulaPola;
+  const pula = pulaPola === null ? DOMYSLNA_PULA : pulaPola;
 
   let daty = [];
   try { daty = p.daty && p.daty.value ? JSON.parse(p.daty.value) : []; } catch (e) { daty = []; }
@@ -171,7 +175,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
       const d = { rok: r, mies: m, dzien: dd, dt: new Date(Date.UTC(r, m - 1, dd)).getUTCDay() };
       chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
     }
-    return { chce, opis: 'konkretne dni, ' + (pulaPola === null ? 'bez limitu (999)' : pula + ' szt./dzień') };
+    return { chce, opis: 'konkretne dni, ' + (pulaPola === null ? 'domyślnie 49' : pula + ' szt./dzień') };
   }
 
   let godziny;
@@ -179,7 +183,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
   catch (e) { log(`${p.title}: ${e.message} – biorę godziny sklepu`); godziny = godzinyZTekstu(DOMYSLNE_GODZINY); }
   let porcje = null;
   try { porcje = p.porcje && p.porcje.value ? porcjeZTekstu(p.porcje.value) : null; }
-  catch (e) { log(`${p.title}: ${e.message} – bez porcji (${pulaPola === null ? 'bez limitu (999)' : 'pula ' + pula})`); porcje = null; }
+  catch (e) { log(`${p.title}: ${e.message} – bez porcji (${pulaPola === null ? 'domyślnie 49' : 'pula ' + pula})`); porcje = null; }
 
   const opisy = new Set();
   const dzien = d => {
@@ -197,7 +201,7 @@ function terminyProduktu(p, okno, dzisNr, log) {
       opisy.add('porcje');
     } else {
       chce.set(skuDnia(d), { nazwa: nazwaDnia(d), ile: pula });
-      opisy.add(pulaPola === null ? 'bez limitu (999)' : 'pula ' + pula);
+      opisy.add(pulaPola === null ? 'domyślnie 49' : 'pula ' + pula);
     }
     return true;
   };
@@ -225,14 +229,14 @@ function terminyProduktu(p, okno, dzisNr, log) {
 }
 
 async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
-  const lok = (await gql('{ locations(first:1){ nodes{ id } } }')).locations.nodes[0].id;
+  const lok = LOKALIZACJA_ODBIORU;
   const okno = oknoRezerwacji(teraz);
   const dzis = terazWarszawa(teraz);
   const dzisNr = dzis.rok * 1e4 + dzis.mies * 100 + dzis.dzien;
   log('Okno rezerwacji: ' + okno.map(nazwaDnia).join(', ') + (proba ? '  [PRÓBA]' : ''));
 
   const produkty = [], byly = new Set();
-  for (const kolekcja of KOLEKCJE) {
+  for (const kolekcja of [...KOLEKCJE, ...KOLEKCJE_WYSYLKI]) {
     for (let po = null; ;) {
       const c = (await gql(Q_PRODUKTY, { k: kolekcja, po })).collectionByHandle;
       if (!c) { log(`Brak kolekcji „${kolekcja}”, pomijam`); break; }
@@ -256,6 +260,18 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
   return raport;
 
   async function jedenProdukt(p) {
+    if (p.tags.includes(REZERWACJE_RECZNE) || KOLEKCJE_WYSYLKI.includes(p.kolekcja)) {
+      const deadline = p.zamowieniaDo?.value;
+      const zamkniete = /^\d{4}-\d{2}-\d{2}$/.test(deadline || '') && dzisNr > Number(deadline.replaceAll('-', ''));
+      if (p.status !== 'ACTIVE' || !zamkniete) return `${p.title}: podzielona pula świąteczna, zachowuję warianty i stany`;
+      if (!proba) {
+        const { productUpdate } = await gql(`mutation($product:ProductUpdateInput!){productUpdate(product:$product){userErrors{message}}}`, {
+          product: { id: p.id, status: 'DRAFT' }
+        });
+        if (productUpdate.userErrors.length) throw new Error(productUpdate.userErrors.map(e => e.message).join(', '));
+      }
+      return `${p.title}: zamykam zamówienia z zachowaniem stanów${proba ? ' [PRÓBA]' : ''}`;
+    }
     const cena = p.variants.nodes[0].price;
     const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
     let { chce, opis } = terminyProduktu(p, okno, dzisNr, log);
@@ -354,7 +370,7 @@ async function synchronizuj({ gql, teraz, proba = false, log = console.log }) {
       if (doZmiany.length) zm.nazwy = doZmiany.length;
     }
 
-    // Istniejące terminy: każdy ma śledzony stan (stare „bez limitu” bez śledzenia dostają pulę z pola produktu, np. 999)
+    // Istniejące terminy: każdy ma śledzony stan (stare „bez limitu” bez śledzenia dostają pulę z pola produktu, domyślnie 49)
     // i pole yem.pula (brak = uzupełniamy obecnym stanem). Stanu śledzonych nie zmieniamy.
     const pulaWariantow = [];
     for (const v of warianty) {
@@ -516,7 +532,7 @@ async function ustawStan(gql, inventoryItemId, lok, ile) {
   if (r.userErrors.length) throw new Error(JSON.stringify(r.userErrors));
 }
 
-module.exports = { KOLEKCJE, WYMAGA_WYSYLKI, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, BEZ_LIMITU };
+module.exports = { KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU, synchronizuj,godzinyZTekstu, porcjeZTekstu, terminyProduktu, oknoRezerwacji, wariantyPolowek, powiazaniePolowek, DOMYSLNE_GODZINY, DOMYSLNE_SZTUK, DOMYSLNA_PULA };
 
 // ---- uruchomienie lokalne ----
 if (require.main === module) {
