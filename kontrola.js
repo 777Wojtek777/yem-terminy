@@ -27,8 +27,8 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
     alergeny: metafield(namespace:"yem", key:"alergeny"){ value } } }
 } } } }`;
 
-const Q_STANY = `query($id:ID!){ product(id:$id){ variants(first:250){ nodes{ sku inventoryItem{
-  inventoryLevels(first:10){ pageInfo{hasNextPage} nodes{ location{id} } }
+const Q_STANY = `query($id:ID!,$po:String){ product(id:$id){ variants(first:30,after:$po){ pageInfo{hasNextPage endCursor} nodes{ sku inventoryItem{
+  inventoryLevels(first:3){ pageInfo{hasNextPage} nodes{ location{id} } }
 } } } } }`;
 
 async function kontrola(gql, log = console.log) {
@@ -55,17 +55,24 @@ async function kontrola(gql, log = console.log) {
     const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
     const kopiaWysylkowa = p.kolekcje.some(k => KOLEKCJE_WYSYLKI.includes(k));
     const podzielonaPula = p.tags.includes(REZERWACJE_RECZNE);
+    if (p.kolekcje.includes('wypieki') && (p.kolekcje.includes('swieta') || p.kolekcje.includes('swieta-slone'))) {
+      e.push('główna i świąteczna oferta wymagają osobnych produktów');
+    }
     if (kopiaWysylkowa && !podzielonaPula) e.push('brak oznaczenia podzielonej puli');
     if (podzielonaPula || kopiaWysylkowa) {
       if (p.kolekcje.includes('wypieki') || (kopiaWysylkowa && p.kolekcje.length !== 1)) e.push('produkt należy do niezgodnych kolekcji');
       if ((p.wysylka?.value === 'true') !== kopiaWysylkowa) e.push('pole wysyłka nie odpowiada kolekcji');
       const lokalizacja = kopiaWysylkowa ? LOKALIZACJA_WYSYLKI : LOKALIZACJA_ODBIORU;
-      const { product } = await gql(Q_STANY, { id: p.id });
-      for (const v of product.variants.nodes) {
-        const poziomy = v.inventoryItem.inventoryLevels;
-        if (poziomy.pageInfo.hasNextPage || poziomy.nodes.length !== 1 || poziomy.nodes[0].location.id !== lokalizacja) {
-          e.push(`${v.sku}: wariant musi być przypisany wyłącznie do właściwej lokalizacji`);
+      for (let po = null; ;) {
+        const { product } = await gql(Q_STANY, { id: p.id, po });
+        for (const v of product.variants.nodes) {
+          const poziomy = v.inventoryItem.inventoryLevels;
+          if (poziomy.pageInfo.hasNextPage || poziomy.nodes.length !== 1 || poziomy.nodes[0].location.id !== lokalizacja) {
+            e.push(`${v.sku}: wariant musi być przypisany wyłącznie do właściwej lokalizacji`);
+          }
         }
+        if (!product.variants.pageInfo.hasNextPage) break;
+        po = product.variants.pageInfo.endCursor;
       }
     }
     if (!p.options.some(o => o.name === OPCJA)) e.push('brak opcji „Odbiór” (terminy.js doda ją przy najbliższym przebiegu)');
