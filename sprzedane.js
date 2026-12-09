@@ -1,124 +1,231 @@
 /*
-  Licznik sprzedanych sztuk – Z pieca YEM. Uruchamiany w GitHub Actions po kontrola.js i lokalnie: node sprzedane.js [--proba]
-
-  Liczy z prawdziwych zamówień Shopify z ostatnich 7 dni (bez anulowanych; zwroty i usunięte pozycje odpadają,
-  bo liczy currentQuantity) sprzedane sztuki każdego „realnego” produktu oferty świątecznej:
-  kopia odbiorowa i wysyłkowa (yem-swieta-wysylka-<id odbiorowej>) liczone razem, wszystkie warianty/terminy razem.
-
-  Zapisuje w obu kopiach to samo:
-  - yem.sprzedane        = S, prawdziwa sprzedaż (nie jest pokazywana na stronie),
-  - yem.sprzedane_pokaz  = min(R, S), liczba X do napisu „Sprzedane w ostatnich 7 dniach: ponad X szt.” (nigdy więcej niż S).
-  R = liczba rotacyjna: 3 stałe liczby 5–35 z uchwytu produktu odbiorowego (druga i trzecia różnią się od pierwszej
-  najwyżej o 10), zmiana codziennie o północy czasu Warszawy (dzień 1, 2, 3, 1…).
-  Strona pokazuje napis dopiero od X ≥ 5. Napis jest tylko w nieopublikowanym motywie „YEM – podgląd sprzedane”.
-
-  Wymaga uprawnienia read_orders. Bez niego nic nie zapisuje i kończy się bez błędu (komunikat w logu).
+  Sprzedaż netto z zamówień utworzonych w ostatnich 24 godzinach.
+  Zapisuje yem.sprzedane_24h na wszystkich produktach. Kopie świąteczne
+  odbioru i wysyłki mają wspólną sumę ze wszystkich wariantów.
+  Uruchom node sprzedane.js --proba, żeby zweryfikować odczyt bez zapisu.
 */
-try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
 
-const KOLEKCJE_OFERTY = ['swieta', 'swieta-slone', 'swieta-wysylka-slodkie', 'swieta-wysylka-slone'];
-const PREFIKS_KOPII = 'yem-swieta-wysylka-';
-const DNI = 7;
+const SKLEP = 'g3cq0w-rk.myshopify.com';
+const DOBA = 24 * 60 * 60 * 1000;
+const STATUSY = new Set(['PAID', 'PARTIALLY_REFUNDED']);
+const PAGE_INFO = 'pageInfo { hasNextPage endCursor }';
 
-/* Stałe 3 liczby z uchwytu (FNV-1a), bez losowania przy każdym wejściu. */
-function liczbyRotacji(uchwyt) {
-  let h = 2166136261;
-  for (const z of uchwyt) { h ^= z.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
-  const nast = () => { h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return h; };
-  const r1 = 5 + (nast() % 31);
-  const od = Math.max(5, r1 - 10), doo = Math.min(35, r1 + 10);
-  return [r1, od + (nast() % (doo - od + 1)), od + (nast() % (doo - od + 1))];
+const Q_PRODUKTY = `query ProduktySprzedaz($po: String) {
+  products(first: 100, after: $po) {
+    ${PAGE_INFO}
+    nodes {
+      id handle
+      licznik: metafield(namespace: "yem", key: "sprzedane_24h") { compareDigest }
+    }
+  }
+}`;
+
+const Q_ZAMOWIENIA = `query ZamowieniaSprzedaz($q: String!, $po: String) {
+  orders(first: 50, after: $po, query: $q, sortKey: CREATED_AT) {
+    ${PAGE_INFO}
+    nodes { id createdAt updatedAt cancelledAt test displayFinancialStatus }
+  }
+}`;
+
+const Q_POZYCJE = `query PozycjeSprzedaz($id: ID!, $po: String) {
+  order(id: $id) {
+    updatedAt
+    refunds { id }
+    lineItems(first: 100, after: $po) {
+      ${PAGE_INFO}
+      nodes { id quantity currentQuantity product { id } }
+    }
+  }
+}`;
+
+const Q_ZWROTY = `query PozycjeZwrotu($id: ID!, $po: String) {
+  node(id: $id) {
+    ... on Refund {
+      refundLineItems(first: 100, after: $po) {
+        ${PAGE_INFO}
+        edges { cursor node { id quantity lineItem { id } } }
+      }
+    }
+  }
+}`;
+
+const M_ZAPIS = `mutation ZapisSprzedazy($m: [MetafieldsSetInput!]!) {
+  metafieldsSet(metafields: $m) { metafields { id } userErrors { code } }
+}`;
+
+async function* strony(pobierz, opis, pole = 'nodes') {
+  const kursory = new Set();
+  let po = null;
+  do {
+    const strona = await pobierz(po);
+    if (!Array.isArray(strona?.[pole]) || typeof strona.pageInfo?.hasNextPage !== 'boolean') {
+      throw new Error(`Sprzedane: niepełna odpowiedź Shopify (${opis}).`);
+    }
+    yield* strona[pole];
+    if (!strona.pageInfo.hasNextPage) return;
+    po = strona.pageInfo.endCursor;
+    if (!po || kursory.has(po)) {
+      throw new Error(`Sprzedane: niepełne stronicowanie Shopify (${opis}).`);
+    }
+    kursory.add(po);
+  } while (po);
 }
 
-/* Numer dnia w czasie Warszawy (0, 1, 2 – rotacja). */
-function dzienRotacji(teraz = new Date()) {
-  const [r, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit' })
-    .format(teraz).split('-').map(Number);
-  return Math.floor(Date.UTC(r, m - 1, d) / 86400000) % 3;
+function poprawnaIlosc(n) {
+  return Number.isSafeInteger(n) && n >= 0;
 }
 
-function doPokazania(uchwyt, S, teraz) {
-  const R = liczbyRotacji(uchwyt)[dzienRotacji(teraz)];
-  return Math.max(0, Math.min(R, S));
+async function obliczZamowienie(gql, zamowienie, uchwyty, sumy) {
+  const zwroty = new Set();
+  const pozycje = new Map();
+  for await (const pozycja of strony(async po => {
+    const wynik = await gql(Q_POZYCJE, { id: zamowienie.id, po });
+    const zam = wynik?.order;
+    if (!zam || zam.updatedAt !== zamowienie.updatedAt || !Array.isArray(zam.refunds)) {
+      throw new Error('Sprzedane: niepełne dane lub zamówienie zmieniło się podczas odczytu.');
+    }
+    for (const zwrot of zam.refunds) {
+      if (!zwrot?.id) throw new Error('Sprzedane: brakuje identyfikatora zwrotu.');
+      zwroty.add(zwrot.id);
+    }
+    return zam.lineItems;
+  }, 'pozycje zamówienia')) {
+    if (!pozycja?.id || !poprawnaIlosc(pozycja.quantity) || !poprawnaIlosc(pozycja.currentQuantity) ||
+        pozycja.currentQuantity > pozycja.quantity || !Object.hasOwn(pozycja, 'product')) {
+      throw new Error('Sprzedane: niepełne dane pozycji zamówienia.');
+    }
+    pozycje.set(pozycja.id, pozycja);
+  }
+
+  const zwrocone = new Map();
+  const pozycjeZwrotow = new Set();
+  for (const id of zwroty) {
+    for await (const wpis of strony(async po => {
+      const wynik = await gql(Q_ZWROTY, { id, po });
+      return wynik?.node?.refundLineItems;
+    }, 'pozycje zwrotu', 'edges')) {
+      const linia = wpis?.node;
+      const pozycja = linia?.lineItem?.id;
+      if (!pozycja || !poprawnaIlosc(linia.quantity) || !wpis.cursor) {
+        throw new Error('Sprzedane: niepełne dane pozycji zwrotu.');
+      }
+      const klucz = linia.id || `${id}:${wpis.cursor}`;
+      if (pozycjeZwrotow.has(klucz)) continue;
+      pozycjeZwrotow.add(klucz);
+      zwrocone.set(pozycja, (zwrocone.get(pozycja) || 0) + linia.quantity);
+    }
+  }
+
+  for (const pozycja of pozycje.values()) {
+    const uchwyt = uchwyty.get(pozycja.product?.id);
+    if (!uchwyt) {
+      // Pozycja ręczna lub produkt skasowany może nie mieć powiązanego produktu.
+      if (pozycja.product !== null) throw new Error('Sprzedane: produktu z zamówienia brakuje w katalogu.');
+      continue;
+    }
+    // currentQuantity już uwzględnia zwroty i usunięcia. Zwroty ograniczają
+    // wynik od strony quantity (wartości brutto) bez ponownego odejmowania.
+    const poZwrotach = pozycja.quantity - (zwrocone.get(pozycja.id) || 0);
+    const count = Math.max(0, Math.min(pozycja.currentQuantity, poZwrotach));
+    sumy.set(uchwyt, (sumy.get(uchwyt) || 0) + count);
+  }
 }
-
-const Q_PRODUKTY = `query($k:String!,$po:String){ collectionByHandle(handle:$k){ products(first:100, after:$po){ pageInfo{hasNextPage endCursor} nodes{
-  id handle title status
-  s: metafield(namespace:"yem", key:"sprzedane"){ value }
-  sp: metafield(namespace:"yem", key:"sprzedane_pokaz"){ value }
-} } } }`;
-
-const Q_ZAMOWIENIA = `query($q:String!,$po:String){ orders(first:50, after:$po, query:$q){ pageInfo{hasNextPage endCursor} nodes{
-  name cancelledAt lineItems(first:100){ nodes{ currentQuantity product{ id } } }
-} } }`;
 
 async function sprzedane({ gql, teraz = new Date(), proba = false, log = console.log }) {
-  // produkty oferty świątecznej
-  const produkty = new Map();
-  for (const k of KOLEKCJE_OFERTY) {
-    let po = null;
-    do {
-      const { collectionByHandle: c } = await gql(Q_PRODUKTY, { k, po });
-      if (!c) break;
-      for (const p of c.products.nodes) produkty.set(p.id, p);
-      po = c.products.pageInfo.hasNextPage ? c.products.pageInfo.endCursor : null;
-    } while (po);
-  }
-  const idOdbiorowej = p => p.handle.startsWith(PREFIKS_KOPII) ? 'gid://shopify/Product/' + p.handle.slice(PREFIKS_KOPII.length) : p.id;
+  const asOf = teraz.toISOString();
+  const start = new Date(teraz.getTime() - DOBA);
+  const q = `created_at:>="${start.toISOString()}" created_at:<"${asOf}"`;
 
-  // zamówienia z ostatnich 7 dni
-  const od = new Date(teraz.getTime() - DNI * 86400000).toISOString();
-  const S = new Map();
-  let zamowien = 0, po = null;
+  const produkty = new Map();
+  for await (const p of strony(async po => (await gql(Q_PRODUKTY, { po }))?.products, 'produkty')) {
+    if (!p?.id || !p.handle || (p.licznik !== null && typeof p.licznik?.compareDigest !== 'string')) {
+      throw new Error('Sprzedane: niepełne dane katalogu produktów.');
+    }
+    produkty.set(p.id, p);
+  }
+  if (!produkty.size) throw new Error('Sprzedane: pusty katalog produktów.');
+
+  const uchwyty = new Map();
+  for (const p of produkty.values()) {
+    const kopia = /^yem-swieta-wysylka-(\d+)$/.exec(p.handle);
+    const odbior = kopia && produkty.get(`gid://shopify/Product/${kopia[1]}`);
+    uchwyty.set(p.id, odbior?.handle || p.handle);
+  }
+
+  const zamowienia = new Set();
+  const sumy = new Map();
+  let policzono = 0;
   try {
-    do {
-      const { orders } = await gql(Q_ZAMOWIENIA, { q: `created_at:>=${od}`, po });
-      for (const o of orders.nodes) {
-        if (o.cancelledAt) continue;
-        zamowien++;
-        for (const l of o.lineItems.nodes) {
-          const p = l.product && produkty.get(l.product.id);
-          if (!p || !l.currentQuantity) continue;
-          const klucz = idOdbiorowej(p);
-          S.set(klucz, (S.get(klucz) || 0) + l.currentQuantity);
-        }
+    for await (const zam of strony(async po => (await gql(Q_ZAMOWIENIA, { q, po }))?.orders, 'zamówienia')) {
+      const utworzone = Date.parse(zam?.createdAt);
+      if (!zam?.id || !Number.isFinite(utworzone) || !zam.updatedAt ||
+          !Object.hasOwn(zam, 'cancelledAt') || typeof zam.test !== 'boolean' ||
+          (zam.displayFinancialStatus !== null && typeof zam.displayFinancialStatus !== 'string')) {
+        throw new Error('Sprzedane: niepełne dane zamówienia.');
       }
-      po = orders.pageInfo.hasNextPage ? orders.pageInfo.endCursor : null;
-    } while (po);
+      if (zamowienia.has(zam.id)) continue;
+      zamowienia.add(zam.id);
+      if (utworzone < start.getTime() || utworzone >= teraz.getTime() ||
+          zam.cancelledAt || zam.test || !STATUSY.has(zam.displayFinancialStatus)) continue;
+      await obliczZamowienie(gql, zam, uchwyty, sumy);
+      policzono++;
+    }
   } catch (e) {
-    if (/ACCESS_DENIED|access/i.test(e.message)) {
-      log('Sprzedane: brak uprawnienia read_orders w aplikacji Shopify – licznik nie działa, nic nie zapisano.');
-      return { zapisano: 0, brakUprawnien: true };
+    if (/ACCESS_DENIED|access denied|protected customer data/i.test(e.message)) {
+      throw new Error('Sprzedane: brak dostępu do zamówień Shopify. Sprawdź uprawnienie read_orders.');
     }
     throw e;
   }
-  log(`Sprzedane: ${zamowien} zamówień z ${DNI} dni (od ${od}), ${produkty.size} produktów oferty świątecznej`);
 
-  const zapis = [];
-  for (const p of produkty.values()) {
-    const klucz = idOdbiorowej(p);
-    const odb = produkty.get(klucz);
-    const s = S.get(klucz) || 0;
-    const x = doPokazania(odb ? odb.handle : p.handle, s, teraz);
-    log(`  ${p.title} (${p.handle}): sprzedane ${s}, pokaz ${x >= 5 ? 'ponad ' + x : '—'}`);
-    if (String(s) !== p.s?.value) zapis.push({ ownerId: p.id, namespace: 'yem', key: 'sprzedane', type: 'number_integer', value: String(s) });
-    if (String(x) !== p.sp?.value) zapis.push({ ownerId: p.id, namespace: 'yem', key: 'sprzedane_pokaz', type: 'number_integer', value: String(x) });
+  const zapis = Array.from(produkty.values(), p => ({
+    ownerId: p.id,
+    namespace: 'yem',
+    key: 'sprzedane_24h',
+    type: 'json',
+    compareDigest: p.licznik?.compareDigest ?? null,
+    value: JSON.stringify({ count: sumy.get(uchwyty.get(p.id)) || 0, asOf }),
+  }));
+  log(`Sprzedane: ${policzono} opłaconych zamówień z 24 godzin, ${produkty.size} produktów.`);
+  if (proba) {
+    log(`Sprzedane (próba): przygotowano ${zapis.length} pól, zapisano 0.`);
+    return { zapisano: 0 };
   }
-  if (proba) { log(`Sprzedane (próba): do zapisu ${zapis.length} pól`); return { zapisano: 0 }; }
   for (let i = 0; i < zapis.length; i += 25) {
-    const r = await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{ field message } } }`, { m: zapis.slice(i, i + 25) });
-    if (r.metafieldsSet.userErrors.length) throw new Error('metafieldsSet: ' + JSON.stringify(r.metafieldsSet.userErrors));
+    const m = zapis.slice(i, i + 25);
+    const { metafieldsSet: wynik } = (await gql(M_ZAPIS, { m })) || {};
+    if (wynik?.userErrors?.length) {
+      throw new Error(`Sprzedane: Shopify odrzuciło partię zapisu (${wynik.userErrors.map(e => e.code).join(', ')}).`);
+    }
+    if (!Array.isArray(wynik?.userErrors) || wynik.metafields?.length !== m.length) {
+      throw new Error('Sprzedane: Shopify nie potwierdziło zapisu całej partii.');
+    }
   }
-  log(`Sprzedane: zapisano ${zapis.length} pól`);
+  log(`Sprzedane: zapisano ${zapis.length} pól.`);
   return { zapisano: zapis.length };
 }
 
-module.exports = { sprzedane, liczbyRotacji, dzienRotacji, doPokazania };
+module.exports = { sprzedane };
 
 if (require.main === module) {
   (async () => {
+    try {
+      require('./_nowy-env.js');
+    } catch (e) {
+      if (e.code !== 'MODULE_NOT_FOUND') throw e;
+    }
     const { gql, sklep } = await require('./polacz.js').polacz();
+    if (sklep !== SKLEP) throw new Error('Sprzedane: połączenie wskazuje inny sklep niż YEM.');
     console.log('Sklep: ' + sklep);
+    if (process.argv.includes('--jesli-uprawnione')) {
+      const { currentAppInstallation } = await gql('{ currentAppInstallation { accessScopes { handle } } }');
+      if (!currentAppInstallation.accessScopes.some(scope => scope.handle === 'read_orders')) {
+        console.warn('::warning::Licznik 24 h pominięty: aplikacja czeka na dostęp read_orders.');
+        return;
+      }
+    }
     await sprzedane({ gql, proba: process.argv.includes('--proba') });
-  })().catch(e => { console.error('BŁĄD: ' + e.message); process.exit(1); });
+  })().catch(e => {
+    console.error('BŁĄD: ' + e.message);
+    process.exitCode = 1;
+  });
 }
