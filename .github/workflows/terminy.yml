@@ -43,6 +43,13 @@ jobs:
           SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
           SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
+      # Licznik sprzedanych sztuk (ostatnie 7 dni) do pól yem.sprzedane / yem.sprzedane_pokaz. Bez read_orders: komunikat, bez błędu.
+      - run: node sprzedane.js
+        if: ${{ !cancelled() }}
+        env:
+          SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
+          SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
+          SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
 
   nastepny:
     needs: terminy
