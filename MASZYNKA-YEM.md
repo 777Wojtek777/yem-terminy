@@ -2,7 +2,7 @@
 
 Sklep `g3cq0w-rk.myshopify.com` (Z pieca YEM, zpiecayem.pl). Ten plik: co to jest, z czego się składa, co od czego zależy i co zrobić przy zmianach. Czytaj przed każdą zmianą produktów, wariantów, ilości, godzin albo skryptów. To jedyny punkt wejścia; dawny `Serce.md` został w archiwum.
 
-Linki: [repo automatu](https://github.com/777Wojtek777/yem-terminy) · [przebiegi](https://github.com/777Wojtek777/yem-terminy/actions/workflows/terminy.yml) · [panel Shopify](https://admin.shopify.com/store/g3cq0w-rk) · [start pracy nad motywem](../YEM%20sklep/START-YEM-MOTYW.md) · zasady dla koordynatora: `Dokumenty\YEM\YEM sklep\SERCE-YEM-zasady-koordynatora.md`. Apple Pay i Google Pay są włączone; widoczność Apple Pay w kasie trzeba sprawdzić w Safari z Wallet.
+Linki: [repo automatu](https://github.com/777Wojtek777/yem-terminy) · [przebiegi](https://github.com/777Wojtek777/yem-terminy/actions/workflows/terminy.yml) · [panel Shopify](https://admin.shopify.com/store/g3cq0w-rk) · zasady dla koordynatora: `Dokumenty\YEM\YEM sklep\SERCE-YEM-zasady-koordynatora.md`. Apple Pay i Google Pay są włączone; widoczność Apple Pay w kasie trzeba sprawdzić w Safari z Wallet.
 
 ## 1. Co to jest
 
