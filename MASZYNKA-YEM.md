@@ -126,6 +126,7 @@ Po każdej zmianie sprawdź stany i terminy zgodnie z sekcją 9c.
 - W kasie i obu koszykach odbioru tytuł to „Wejście od ul. Jasna Rola (obok poczty)”. Poniżej jest fizyczny adres „ul. Naramowicka 203 b lok. 3, Poznań”. Kasa pokazuje też „Odbiór w wybranym terminie”. Wskazówka jest ustawiona w powiadomieniu „Gotowe do odbioru”. Edycja tytułu w kasie wymaga zmiany samej nazwy lokalizacji w Shopify Admin.
 - Hero, pasek zaufania i sekcja „Opinie” czytają `settings.yem_ocena` i `settings.yem_opinie`. Obecnie 4,6 i 59 opinii. Sekcja „Opinie” zawiera dziewięć wbudowanych kart.
 - Polski nagłówek wspólnej sekcji odbioru i wysyłki to „Sposób realizacji”. Ustawia go `shopify.checkout.shipping.delivery_title` w `locales/pl.default.json`. Dla koszyka z samym produktem bez wysyłki w tej sekcji może być widoczny wyłącznie darmowy odbiór.
+- Licznik darmowej wysyłki jest w świątecznym koszyku w trybie „Wysyłka”, pod ikonami InPost, nad „Przejdź do kasy” (`sections/yem-rezerwacja.liquid`, blok `data-rez-darmowa`). Poniżej progu pokazuje „Brakuje X zł do darmowej wysyłki” i pasek postępu, a od progu „Masz darmową wysyłkę”. Liczy z sumy koszyka wysyłkowego i nie podaje ceny wysyłki. W odbiorze osobistym i przy pustym koszyku jest ukryty. Próg 289 zł zmienia ustawienie sekcji „Darmowa wysyłka od (zł)” (`prog_darmowej_wysylki`, 0 ukrywa licznik) w edytorze motywu na szablonie `index.swieta`. Trzymaj go równo z progiem darmowych stawek InPost w Shopify. Sprawdzone 9 grudnia 2026 r. na 1440 i 390 px, bez zamówienia.
 
 ## 8. Uwagi i pułapki
 
