@@ -7,10 +7,10 @@
 
   Zapisuje w obu kopiach to samo:
   - yem.sprzedane        = S, prawdziwa sprzedaż (nie jest pokazywana na stronie),
-  - yem.sprzedane_pokaz  = min(R, S − 1), liczba X do napisu „ponad X szt.” (zawsze mniej niż S, więc „ponad” jest prawdą).
+  - yem.sprzedane_pokaz  = min(R, S), liczba X do napisu „Sprzedane w ostatnich 7 dniach: ponad X szt.” (nigdy więcej niż S).
   R = liczba rotacyjna: 3 stałe liczby 5–35 z uchwytu produktu odbiorowego (druga i trzecia różnią się od pierwszej
   najwyżej o 10), zmiana codziennie o północy czasu Warszawy (dzień 1, 2, 3, 1…).
-  Strona pokazuje napis dopiero od X ≥ 5.
+  Strona pokazuje napis dopiero od X ≥ 5. Napis jest tylko w nieopublikowanym motywie „YEM – podgląd sprzedane”.
 
   Wymaga uprawnienia read_orders. Bez niego nic nie zapisuje i kończy się bez błędu (komunikat w logu).
 */
@@ -39,7 +39,7 @@ function dzienRotacji(teraz = new Date()) {
 
 function doPokazania(uchwyt, S, teraz) {
   const R = liczbyRotacji(uchwyt)[dzienRotacji(teraz)];
-  return Math.max(0, Math.min(R, S - 1));
+  return Math.max(0, Math.min(R, S));
 }
 
 const Q_PRODUKTY = `query($k:String!,$po:String){ collectionByHandle(handle:$k){ products(first:100, after:$po){ pageInfo{hasNextPage endCursor} nodes{
