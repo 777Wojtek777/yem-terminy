@@ -2,7 +2,11 @@
   Kontrola spójności – Z pieca YEM. Tylko czyta (nic nie zmienia). Uruchamiana w GitHub Actions po terminy.js
   (błąd = czerwony przebieg = mail z GitHuba) i lokalnie: node kontrola.js
 
-  Sprawdza każdy produkt z kolekcji wypieki / swieta / swieta-slone (aktywny – błędy, szkic – pomijany):
+  Sprawdza każdy produkt z kolekcji wypieki / swieta / swieta-slone / swieta-wysylka-slodkie / swieta-wysylka-slone
+  (aktywny – błędy, szkic – pomijany):
+  - oferta główna i świąteczna to osobne produkty; kopia wysyłkowa ma tag yem-swieta-podzielona-pula, pole yem.wysylka
+    zgodne z kolekcją i stan wyłącznie we właściwej lokalizacji,
+  - wspólna pula połówek: cały = dwie połówki, spójne pule,
   - terminy (warianty „Odbiór”) zgadzają się z polami produktu: są wszystkie, których produkt chce, i nie ma nadmiarowych,
   - każdy aktywny termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, fizyczny wariant dla odbioru Shopify, pole yem.pula, zostało ≤ pula,
   - cena: ta sama wersja (np. „pół / bez glutenu”) ma tę samą cenę w każdym terminie,

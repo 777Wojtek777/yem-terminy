@@ -28,8 +28,12 @@
   - zamowienia_do: ostatni dzień zamawiania (np. 2026-12-12); później terminy znikają.
   Pole sztuk_na_godzine jest już nieużywane.
 
-  Lokalnie: node terminy.js          (zmienia sklep z .env.shopify)
-            node terminy.js --proba  (tylko pokazuje, co by zrobił)
+  Obejmuje także szkice w kolekcjach. Produkty z tagiem yem-swieta-podzielona-pula i kopie wysyłkowe zostawia bez zmian,
+  a po dniu z yem.zamowienia_do przestawia je na szkic. Błąd jednego produktu trafia do logu i nie przerywa przebiegu
+  (wyłapuje go kontrola.js). Pełny opis: MASZYNKA-YEM.md.
+
+  Lokalnie (w Dokumenty\YEM\YEM): node terminy.js          (zmienia sklep z ..\.env.shopify-nowy przez _nowy-env.js)
+                                  node terminy.js --proba  (tylko pokazuje, co by zrobił)
 */
 
 const OPCJA = 'Odbiór';
