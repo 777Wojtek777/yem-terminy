@@ -45,7 +45,7 @@ jobs:
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
       # Sprzedaż netto z ostatnich 24 h dla wszystkich produktów.
       - run: node sprzedane.js --jesli-uprawnione
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && vars.YEM_SPRZEDAZ_24H == 'true' }}
         env:
           SHOPIFY_STORE: ${{ secrets.SHOPIFY_STORE }}
           SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
