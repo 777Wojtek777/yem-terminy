@@ -1,44 +1,9 @@
-﻿/*
-  Ilości wypieków – zmiana na prośbę pani (dla AI / Wojtka). Sklep: .env.shopify-nowy. Zaczątek apki „Ilości YEM”.
+if(!process.env.GITHUB_ACTIONS)require('./_nowy-env.js');
+// Zmiany pul, godzin, cen i opisu w katalogu dowozowym.
+const { czesci, dataKalendarza } = require('./terminy-warszawa.js');
+const { porcjeZTekstu, godzinyZTekstu, terminyProduktu, oknoRezerwacji, zaplanowanePule, DOMYSLNE_GODZINY, KOLEKCJE, LOKALIZACJA_ODBIORU, slug, SKU_TERMINU } = require('./terminy.js');
 
-  Jak to działa w sklepie (terminy liczy terminy.js, ten skrypt tylko czyta i zmienia ilości):
-  - Każdy termin odbioru to osobny wariant produktu ze swoim stanem magazynowym:
-      ODB-20261202          – cały dzień (pula dnia z pola „sztuk_na_dzien”; pole puste = domyślnie 49),
-      ODB-20261202-P11      – porcja gotowa od 11:00 (z pola „porcje”, np. „9=12; 11=12; 13=12”),
-      …/caly, …/pol         – terminy poszczególnych wersji (cały / pół).
-  - Pole „pula_polowek” włącza wspólną pulę na dzień: /pol ma stan w połówkach, a Shopify liczy dostępność /caly z dwóch połówek.
-  - Klient odbierający o 13:00 może brać z porcji od 9, 11 i 13 (sumują się), wcześniejsza godzina widzi tylko wcześniejsze porcje.
-    Na dziś klient kupuje do ostatniej godziny odbioru (godzina, która minęła, znika z kalendarza).
-  - Przy każdym terminie: pula = ile ustawiono (pole wariantu yem.pula), kupione = pula − zostało,
-    zostało = ile jeszcze można kupić (stan „available”), nieodebrane = kupione, jeszcze niewydane (stan „committed”).
-    Zamówienie zdejmuje „zostało” samo (Shopify). Domyślna pula bez ustawienia wynosi 49.
-  - terminy.js (co godzinę) dokłada nowe dni z pól produktu i NIE zmienia pul dni, które już są.
-    Dlatego: zmiana na jeden dzień = pula tego terminu; zmiana na stałe = pole produktu (działa na kolejne dni).
-  - Pani zmienia tylko liczby. Godziny porcji są takie, jakie podała; nowe godziny (gdy pani je poda) wpisuje AI z --godziny.
-
-  Użycie (bez --tak tylko pokazuje, co zrobi):
-    node ilosci.js                                    lista wszystkich wypieków i terminów (pula, kupione, zostało)
-    node ilosci.js cynamon                            jeden wypiek (fragment nazwy; „świąteczny” = wersja z oferty świątecznej, np. pierniki)
-    node ilosci.js --oferta wysylka "piernik malinowy"  wybierz kopię z oferty wysyłkowej (glowna, odbior, wysylka)
-    node ilosci.js --oferta glowna cynamonki planuj 2026-12-18 od 11 = 20  zaplanuj pulę przed wystawieniem dnia
-    node ilosci.js cynamon 02.12 od 11 = 20 --tak     porcja od 11:00 dnia 02.12: pula = 20 (zostało = 20 − kupione)
-    node ilosci.js cynamon 02.12 od 11 +5 --tak       pula +5 (albo -3)
-    node ilosci.js --handle piernik-staropolski              dokładny uchwyt produktu, także gdy tytuły się powtarzają
-    node ilosci.js --handle piernik-staropolski 03.12 = 6 --tak  wspólna pula na ten dzień: 6 połówek
-    node ilosci.js --handle piernik-staropolski na-stale sztuk 6 --tak  wspólna pula na kolejne dni: 6 połówek dziennie
-    node ilosci.js sernik waniliowy 23.12 pół bez glutenu = 3 --tak   wersja z kilku opcji (Rozmiar + Wersja)
-    node ilosci.js miodownik na-stale cena pół 159,00 --tak    cena wersji we wszystkich jej terminach (bez wersji: cena produktu)
-    node ilosci.js sernik waniliowy na-stale alergeny pół bez glutenu "jaja, mleko" --tak   alergeny wersji we wszystkich jej terminach (bez wersji: też pole produktu; "brak" = usuń)
-    node ilosci.js sernik waniliowy na-stale sklad pół bez glutenu "twaróg, jaja…" --tak    skład wersji (tak samo)
-    node ilosci.js cynamon na-stale porcje "9=24; 11=12" --tak  liczby porcji na kolejne dni (godziny bez zmian)
-    node ilosci.js cynamon na-stale porcje "pn 15=12; wt-pt 9=12, 11=12" --godziny --tak   nowe godziny (gdy pani je poda)
-    node ilosci.js drożdżówka z malinami na-stale sztuk 30 --tak  pole „sztuk_na_dzien” (albo: sztuk brak = domyślnie 49)
-    node ilosci.js cynamonki na-stale godziny "pn 15-18; wt-pt 9-18; sb 10-12" --godziny --tak   pole „godziny_odbioru” (gdy pani poda)
-*/
-try { require('./_nowy-env.js'); } catch (e) { /* w GitHub Actions dane sklepu są w zmiennych środowiska */ }
-const { porcjeZTekstu, godzinyZTekstu, terminyProduktu, oknoRezerwacji, zaplanowanePule, DOMYSLNE_GODZINY, KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
-
-const OFERTY = { glowna: ['wypieki'], odbior: ['swieta', 'swieta-slone'], wysylka: KOLEKCJE_WYSYLKI };
+const OFERTY = { glowna: ['wypieki'] };
 const ofertaProduktu = p => Object.keys(OFERTY).filter(oferta => p.kol.some(k => OFERTY[oferta].includes(k)));
 const etykietaProduktu = p => `${p.title} [${ofertaProduktu(p).join(', ')}] · ${p.handle}`;
 
@@ -62,7 +27,7 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
 
 async function produkty(gql) {
   const wynik = new Map();
-  for (const k of [...KOLEKCJE, ...KOLEKCJE_WYSYLKI]) for (let po = null; ;) {
+  for (const k of KOLEKCJE) for (let po = null; ;) {
     const c = (await gql(Q, { k, po })).collectionByHandle;
     if (!c) break;
     for (const p of c.products.nodes) if (p.status === 'ACTIVE') { const x = wynik.get(p.id) || { ...p, kol: [] }; x.kol.push(k); wynik.set(p.id, x); }
@@ -95,21 +60,20 @@ const opisStanu = (v, wspolnaPula = false) => {
 const pola = p => {
   let pula = p.sztukDzien?.value ? p.sztukDzien.value + ' szt./dzień' : 'domyślnie 49';
   if (p.pulaPolowek) pula = p.pulaPolowek.value + ' połówek/dzień (wspólna pula)';
-  if (p.daty && p.daty.value) return `konkretne dni: ${p.daty.value} | pula: ${pula} | zamówienia do: ${(p.zamowieniaDo && p.zamowieniaDo.value) || '–'}`;
   const godz = (p.godziny && p.godziny.value) ? p.godziny.value : `godziny sklepu (${DOMYSLNE_GODZINY})`;
   const ilosc = (p.porcje && p.porcje.value) ? `porcje od godziny: ${p.porcje.value} (pula dnia = suma porcji)` : `cała pula od otwarcia: ${pula}`;
-  return `odbiór: ${godz} | ${ilosc}`;
+  return `gotowość wypieków: ${godz} | ${ilosc}`;
 };
 const terminowe = p => p.variants.nodes.filter(v => SKU_TERMINU.test(v.sku || ''));
 
-function pokaz(p) {
+function pokaz(p, teraz) {
   console.log(`\n# ${etykietaProduktu(p)}\n  ${pola(p)}`);
-  const dzis = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(new Date()).replaceAll('-', '');
+  const dzis = dataKalendarza(czesci(teraz)).toISOString().slice(0, 10).replaceAll('-', '');
   const plan = Object.entries(zaplanowanePule(p)).filter(([sku]) => sku.slice(4, 12) >= dzis && !terminowe(p).some(v => v.sku.split('/')[0] === sku.split('/')[0]));
   if (plan.length) console.log('  przyszłe pule: ' + plan.map(([sku, n]) => `${sku} = ${n}`).join(', '));
   const wspolnaPula = Boolean(p.pulaPolowek);
   const w = terminowe(p).filter(v => !wspolnaPula || v.sku.endsWith('/pol'));
-  if (!w.length) console.log('  brak terminów w kalendarzu (np. ten dzień tygodnia nie jest w oknie 3 dni)');
+  if (!w.length) console.log('  brak terminów w kalendarzu (np. ten dzień tygodnia nie jest w oknie dwóch dni)');
   for (const v of w) console.log(`  ${v.title.padEnd(26)} ${opisStanu(v, wspolnaPula)}`);
   if (wspolnaPula) return;
   // Dzień z porcjami: suma dnia (osobno dla każdej wersji)
@@ -125,13 +89,7 @@ function znajdzProdukt(lista, fraza, poUchwycie, oferta) {
     if (!produkt) throw new Error(`Nie ma aktywnego wypieku z uchwytem „${fraza}”.`);
     return produkt;
   }
-  // „świąteczny” w nazwie = wersja z oferty świątecznej (te same nazwy są w głównej ofercie)
-  const swieta = /(^|\s)swi(at|et)\S*/.test(bezPl(fraza));
-  if (!oferta) {
-    lista = lista.filter(p => !ofertaProduktu(p).includes('wysylka'));
-    if (swieta) lista = lista.filter(p => ofertaProduktu(p).includes('odbior'));
-  }
-  const f = bezPl(fraza).replace(/(^|\s)swi(at|et)\S*/g, ' ').replace(/\s+/g, ' ').trim();
+  const f = bezPl(fraza).trim();
   const slowa = f.split(/\s+/).filter(Boolean);
   const pasuja = lista.filter(p => slowa.every(s => bezPl(p.title).includes(s)));
   const dokladny = pasuja.filter(p => bezPl(p.title) === f);
@@ -144,20 +102,21 @@ function znajdzProdukt(lista, fraza, poUchwycie, oferta) {
 }
 
 async function main() {
-  const { gql } = await require('./polacz.js').polacz();
+  const teraz=new Date(); const {gql,sklep}=await require('./polacz.js').polacz();
+  if(sklep!=='g3cq0w-rk.myshopify.com')throw Error('Zły sklep');console.log('Sklep: ' + sklep);
   let a = process.argv.slice(2);
   const tak = a.includes('--tak'), godziny = a.includes('--godziny');
   const poUchwycie = a.includes('--handle');
   const iOferty = a.indexOf('--oferta');
   const oferta = iOferty >= 0 ? a[iOferty + 1] : null;
   if (iOferty >= 0) {
-    if (!Object.hasOwn(OFERTY, oferta)) throw new Error('Po --oferta wpisz glowna, odbior albo wysylka.');
+    if (!Object.hasOwn(OFERTY, oferta)) throw new Error('Po --oferta wpisz glowna.');
     a.splice(iOferty, 2);
   }
   a = a.filter(x => !['--tak', '--godziny', '--handle'].includes(x));
   const lista = (await produkty(gql)).filter(p => !oferta || ofertaProduktu(p).includes(oferta));
 
-  if (!a.length && !poUchwycie) { lista.forEach(pokaz); return; }
+  if (!a.length && !poUchwycie) { lista.forEach(p => pokaz(p, teraz)); return; }
 
   // Podział: [nazwa…] [dzień DD.MM | na-stale] […]
   const iDzien = a.findIndex(x => /^\d{1,2}\.\d{1,2}$/.test(x));
@@ -167,12 +126,13 @@ async function main() {
   const p = znajdzProdukt(lista, a.slice(0, koniecNazwy).join(' '), poUchwycie, oferta);
   if (koniecNazwy === undefined) { pokaz(p); return; }
 
-  if (iStale >= 0 && iStale === koniecNazwy) return naStale(gql, p, a.slice(iStale + 1), tak, godziny);
-  if (iPlan >= 0 && iPlan === koniecNazwy) return planujPule(gql, p, a.slice(iPlan + 1), tak);
-  return jedenDzien(gql, p, a.slice(iDzien), tak);
+  if (iStale >= 0 && iStale === koniecNazwy) await naStale(gql, p, a.slice(iStale + 1), tak, godziny, teraz);
+  else if (iPlan >= 0 && iPlan === koniecNazwy) await planujPule(gql, p, a.slice(iPlan + 1), tak, teraz);
+  else await jedenDzien(gql, p, a.slice(iDzien), tak, teraz);
+
 }
 
-async function jedenDzien(gql, p, a, tak) {
+async function jedenDzien(gql, p, a, tak, teraz) {
   // a: ["02.12", ("od","11")?, ("cały"|"pół")?, ("=" N | "+N" | "-N")]
   const [dd, mm] = a[0].split('.').map(Number);
   let i = 1, od = null, zmiana = null; const slowaWersji = [];
@@ -221,9 +181,9 @@ async function jedenDzien(gql, p, a, tak) {
 
   console.log(`${etykietaProduktu(p)} – ${v.title}: ${opisStanu(v, wspolnaPula)}`);
   if (!zmiana) return;
-  if (!s) throw new Error('Ten termin nie ma jeszcze śledzonego stanu – uruchom najpierw automat: gh workflow run terminy.yml -R 777Wojtek777/yem-terminy (lokalnie w YEM: node -r ./_nowy-env.js terminy.js)');
+  if (!s) throw new Error('Ten termin nie ma jeszcze śledzonego stanu – uruchom najpierw node terminy.js');
   const oferty = ofertaProduktu(p);
-  const lokalizacja = oferty.includes('wysylka') ? LOKALIZACJA_WYSYLKI : LOKALIZACJA_ODBIORU;
+  const lokalizacja = LOKALIZACJA_ODBIORU;
   if (oferty.length !== 1 || s.lok !== lokalizacja || v.inventoryItem.inventoryLevels.pageInfo.hasNextPage) {
     throw new Error('Produkt lub wariant nie należy jednoznacznie do lokalizacji tej oferty. Nic nie zmieniono.');
   }
@@ -265,14 +225,11 @@ function wybierzWersje(p, slowa) {
   return { wersja: w[0], jedyna: wersje.length === 1, warianty: p.variants.nodes.filter(v => wersjaV(v) === w[0]) };
 }
 
-async function planujPule(gql, p, a, tak) {
-  if (p.tags.includes(REZERWACJE_RECZNE) || ofertaProduktu(p).includes('wysylka')) {
-    throw new Error('Dla ręcznej oferty świątecznej podaj datę już wystawionego wariantu, np. 23.12.');
-  }
+async function planujPule(gql, p, a, tak, teraz) {
   const [data, ...reszta] = a;
   const [znak, wartosc] = reszta.splice(-2);
   const dzien = new Date(data + 'T00:00:00Z');
-  const dzis = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(new Date());
+  const dzis = dataKalendarza(czesci(teraz)).toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '') || !Number.isFinite(+dzien) || dzien.toISOString().slice(0, 10) !== data || data <= dzis || znak !== '=' || !/^(?:brak|\d+)$/.test(wartosc || '') || (wartosc !== 'brak' && !Number.isSafeInteger(Number(wartosc)))) {
     throw new Error('Wpisz „planuj RRRR-MM-DD [od GG] [wersja] = N” albo „= brak”. Data musi być w przyszłości.');
   }
@@ -297,7 +254,7 @@ async function planujPule(gql, p, a, tak) {
   const dzisNr = Number(dzis.replaceAll('-', ''));
   const termin = terminyProduktu(p, [modelDnia], dzisNr, () => {}).chce.get(baza);
   if (!termin && wartosc !== 'brak') throw new Error('Ten dzień lub porcja nie występuje w aktualnych ustawieniach produktu.');
-  if (wartosc !== 'brak' && terminyProduktu(p, oknoRezerwacji(), dzisNr, () => {}).chce.has(baza)) {
+  if (wartosc !== 'brak' && terminyProduktu(p, oknoRezerwacji(teraz), dzisNr, () => {}).chce.has(baza)) {
     throw new Error('Termin jest już w oknie automatu. Zmień pulę po jego wystawieniu zwykłą komendą z datą DD.MM.');
   }
   const pule = zaplanowanePule(p);
@@ -349,14 +306,11 @@ async function opisWersji(gql, p, klucz, a, tak) {
   console.log('ZAPISANE. Nowe terminy tej wersji kopiują pole z istniejących (terminy.js).');
 }
 
-async function naStale(gql, p, a, tak, godziny) {
+async function naStale(gql, p, a, tak, godziny, teraz) {
   const [pole, ...reszta] = a;
   if (pole === 'cena') return cena(gql, p, reszta, tak);
   if (pole === 'sklad' || pole === 'skład') return opisWersji(gql, p, 'sklad', reszta, tak);
   if (pole === 'alergeny') return opisWersji(gql, p, 'alergeny', reszta, tak);
-  if (p.tags.includes(REZERWACJE_RECZNE) || ofertaProduktu(p).includes('wysylka')) {
-    throw new Error('Automat zachowuje terminy tej oferty świątecznej. Użyj daty wariantu, np. 23.12, żeby zmienić jego pulę.');
-  }
   const wartosc = reszta.join(' ').trim();
   const wspolnaPula = Boolean(p.pulaPolowek);
   let klucz, typ, nowa;
@@ -380,7 +334,6 @@ async function naStale(gql, p, a, tak, godziny) {
     if (wartosc && wartosc !== 'brak') godzinyZTekstu(wartosc); // rzuca, jeśli zapis jest zły
     nowa = wartosc === 'brak' ? '' : wartosc;
   } else throw new Error('Na stałe: „porcje …”, „sztuk N|brak”, „cena [wersja] 129,00”, „sklad|alergeny [wersja] "tekst"” albo „godziny … --godziny”.');
-  if (p.daty && p.daty.value && klucz === 'porcje') throw new Error(`${p.title} to oferta na konkretne dni – porcji nie ma, użyj „sztuk”.`);
 
   const pk = { porcje: 'porcje', sztuk_na_dzien: 'sztukDzien', pula_polowek: 'pulaPolowek', godziny_odbioru: 'godziny' }[klucz];
   const stara = p[pk];
@@ -388,12 +341,13 @@ async function naStale(gql, p, a, tak, godziny) {
 
   // Co automat terminów zrobi z dniami, które już są w kalendarzu:
   const kopia = { ...p, [pk]: nowa ? { value: nowa } : null };
-  const okno = oknoRezerwacji();
-  const t = new Date(); const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(t).replace(/-/g, '');
+  const okno = oknoRezerwacji(teraz);
+  const d = dataKalendarza(czesci(teraz)).toISOString().slice(0, 10).replace(/-/g, '');
   const { chce } = terminyProduktu(kopia, okno, +d, () => {});
   const wersje = [...new Set(terminowe(p).map(v => v.sku.split('/')[1] || ''))];
   const chceSku = new Set([...chce.keys()].flatMap(s => wersje.map(w => w ? s + '/' + w : s)));
-  const znikna = terminowe(p).filter(v => !chceSku.has(v.sku));
+  const aktualne = new Set(terminyProduktu(p, okno, +d, () => {}).chce.keys());
+  const znikna = terminowe(p).filter(v => aktualne.has(v.sku.split("/")[0]) && !chceSku.has(v.sku));
   const dojda = [...chceSku].filter(s => !terminowe(p).some(v => v.sku === s));
   if (dojda.length) console.log('  Dojdą terminy: ' + dojda.join(', '));
   const sledzone = wspolnaPula ? znikna.filter(v => v.sku.endsWith('/pol')) : znikna;
@@ -409,7 +363,7 @@ async function naStale(gql, p, a, tak, godziny) {
     : (await gql(`mutation($m:[MetafieldIdentifierInput!]!){ metafieldsDelete(metafields:$m){ userErrors{message} } }`,
       { m: [{ ownerId: p.id, namespace: 'yem', key: klucz }] })).metafieldsDelete;
   if (m.userErrors.length) throw new Error(JSON.stringify(m.userErrors));
-  console.log('ZAPISANE w produkcie. Automat terminów zastosuje to przy najbliższym przebiegu (albo od razu: gh workflow run terminy.yml -R 777Wojtek777/yem-terminy; lokalnie w YEM: node -r ./_nowy-env.js terminy.js).');
+  console.log('ZAPISANE. Uruchom node terminy.js, aby przeliczyć okno.');
 }
 
 main().catch(e => { console.error('BŁĄD: ' + e.message); process.exit(1); });

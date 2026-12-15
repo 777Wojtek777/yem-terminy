@@ -1,3 +1,13 @@
+# YEM | Dowóz w Poznaniu od 15.12.2026
+
+Obowiązuje tylko kolekcja wypieki, status ACTIVE. Siedem wypieków, w tym piernik staropolski ze wspólną pulą 6 połówek (cały zużywa 2). Świąteczne pozycje wycofane do szkiców. Nie aktywować ich ani nie nadpisywać dawnych rezerwacji.
+
+Zamówienia od północy do 19:00 (wyłącznie przed 19, Europe/Warsaw). Sobota na wtorek, niedziela na wtorek i środę, poniedziałek na środę i czwartek, wtorek na czwartek i piątek, środa na piątek, czwartek i piątek zamknięte. terminy-warszawa.js rozdziela wybór klienta od przygotowania wariantów. Automat przygotowuje dwa najbliższe dni dowozu od pojutrza, nie zmienia wcześniejszych rezerwacji. Godziny porcji produkcyjnych nie są godzinami dostawy. Dowóz lokalny Poznań 49 zł. Brak automatycznej integracji z firmą kurierską.
+
+Zmiany przez node ilosci.js --oferta glowna --handle ... najpierw podgląd, potem --tak. Kontrola przez node terminy.js --proba, node terminy.js i node kontrola.js. Ochrona czasu w sklepie w module rezerwacji, nie blokuje otwartej wcześniej kasy Shopify.
+
+# Archiwum do 14.12.2026. Poniższe reguły i komendy historyczne nie obowiązują
+
 # Maszynka rezerwacji YEM – jak to jest połączone
 
 Sklep `g3cq0w-rk.myshopify.com` (Z pieca YEM, zpiecayem.pl). Ten plik: co to jest, z czego się składa, co od czego zależy i co zrobić przy zmianach. Czytaj przed każdą zmianą produktów, wariantów, ilości, godzin albo skryptów. To jedyny punkt wejścia; dawny `Serce.md` został w archiwum.

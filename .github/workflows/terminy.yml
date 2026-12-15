@@ -1,7 +1,7 @@
-name: Terminy odbioru YEM
+name: Terminy dowozu YEM
 
 # Co godzinę: dokłada nowe dni rezerwacji i usuwa stare (warianty wypieków w Shopify).
-# Bez godziny granicznej (zamawiać można zawsze, dopóki są sztuki). Po synchronizacji: kontrola.js. Ręcznie: Actions → ten workflow → Run workflow.
+# Warianty przygotowane niezależnie od godzin zamawiania.
 #
 # Działa łańcuchem: każdy przebieg czeka do następnej pełnej godziny (+5 min) i sam uruchamia kolejny.
 # Cron GitHuba jest tylko zapasem: gdy łańcuch się przerwie, pierwszy przebieg z crona go wznawia.

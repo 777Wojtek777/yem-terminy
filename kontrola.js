@@ -1,20 +1,7 @@
-/*
-  Kontrola spójności – Z pieca YEM. Tylko czyta (nic nie zmienia). Uruchamiana w GitHub Actions po terminy.js
-  (błąd = czerwony przebieg = mail z GitHuba) i lokalnie: node kontrola.js
-
-  Sprawdza każdy produkt z kolekcji wypieki / swieta / swieta-slone / swieta-wysylka-slodkie / swieta-wysylka-slone
-  (aktywny – błędy, szkic – pomijany):
-  - oferta główna i świąteczna to osobne produkty; kopia wysyłkowa ma tag yem-swieta-podzielona-pula, pole yem.wysylka
-    zgodne z kolekcją i stan wyłącznie we właściwej lokalizacji,
-  - wspólna pula połówek: cały = dwie połówki, spójne pule,
-  - terminy (warianty „Odbiór”) zgadzają się z polami produktu: są wszystkie, których produkt chce, i nie ma nadmiarowych,
-  - każdy aktywny termin: SKU ODB-…, śledzony stan, „nie sprzedawaj bez stanu”, fizyczny wariant dla odbioru Shopify, pole yem.pula, zostało ≤ pula,
-  - cena: ta sama wersja (np. „pół / bez glutenu”) ma tę samą cenę w każdym terminie,
-  - alergeny: ta sama wersja ma tę samą wartość pola yem.alergeny w każdym terminie,
-  - informacyjnie: pula terminu inna niż z pól produktu (np. pani zmieniła jeden dzień) – to nie błąd.
-*/
-try { require('./_nowy-env.js'); } catch (e) { /* GitHub Actions: zmienne środowiska */ }
-const { terminyProduktu, oknoRezerwacji, zaplanowanePule, wariantyPolowek, powiazaniePolowek, KOLEKCJE, KOLEKCJE_WYSYLKI, REZERWACJE_RECZNE, LOKALIZACJA_ODBIORU, LOKALIZACJA_WYSYLKI, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
+if(!process.env.GITHUB_ACTIONS)require('./_nowy-env.js');
+// Kontrola spójności produktów dowozu i ich terminów.
+const { czesci } = require('./terminy-warszawa.js');
+const { terminyProduktu, oknoRezerwacji, zaplanowanePule, wariantyPolowek, powiazaniePolowek, KOLEKCJE, godzinyZTekstu, DOMYSLNE_GODZINY, WYMAGA_WYSYLKI, slug, SKU_TERMINU } = require('./terminy.js');
 const OPCJA = 'Odbiór';
 
 const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ products(first:50, after:$po){ pageInfo{hasNextPage endCursor} nodes{
@@ -32,13 +19,11 @@ const Q = `query($k:String!, $po:String){ collectionByHandle(handle:$k){ product
     alergeny: metafield(namespace:"yem", key:"alergeny"){ value } } }
 } } } }`;
 
-const Q_STANY = `query($id:ID!,$po:String){ product(id:$id){ variants(first:30,after:$po){ pageInfo{hasNextPage endCursor} nodes{ sku inventoryItem{
-  inventoryLevels(first:3){ pageInfo{hasNextPage} nodes{ location{id} } }
-} } } } }`;
 
-async function kontrola(gql, log = console.log) {
+
+async function kontrola(gql, log = console.log, teraz = new Date()) {
   const produkty = new Map();
-  for (const k of [...KOLEKCJE, ...KOLEKCJE_WYSYLKI]) for (let po = null; ;) {
+  for (const k of KOLEKCJE) for (let po = null; ;) {
     const c = (await gql(Q, { k, po })).collectionByHandle;
     if (!c) break;
     for (const p of c.products.nodes) {
@@ -48,8 +33,9 @@ async function kontrola(gql, log = console.log) {
     if (!c.products.pageInfo.hasNextPage) break;
     po = c.products.pageInfo.endCursor;
   }
-  const okno = oknoRezerwacji();
-  const d0 = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(new Date()).replace(/-/g, '');
+  const okno = oknoRezerwacji(teraz);
+  const dzis = czesci(teraz);
+  const d0 = dzis.rok * 10000 + dzis.mies * 100 + dzis.dzien;
   const bledy = [], info = [];
   let aktywne = 0;
   for (const p of produkty.values()) {
@@ -58,28 +44,12 @@ async function kontrola(gql, log = console.log) {
     const e = [];
     const W = p.variants.nodes;
     const wys = WYMAGA_WYSYLKI(p, p.kolekcja);
-    const kopiaWysylkowa = p.kolekcje.some(k => KOLEKCJE_WYSYLKI.includes(k));
-    const podzielonaPula = p.tags.includes(REZERWACJE_RECZNE);
-    if (p.kolekcje.includes('wypieki') && (p.kolekcje.includes('swieta') || p.kolekcje.includes('swieta-slone'))) {
-      e.push('główna i świąteczna oferta wymagają osobnych produktów');
-    }
-    if (kopiaWysylkowa && !podzielonaPula) e.push('brak oznaczenia podzielonej puli');
-    if (podzielonaPula || kopiaWysylkowa) {
-      if (p.kolekcje.includes('wypieki') || (kopiaWysylkowa && p.kolekcje.length !== 1)) e.push('produkt należy do niezgodnych kolekcji');
-      if ((p.wysylka?.value === 'true') !== kopiaWysylkowa) e.push('pole wysyłka nie odpowiada kolekcji');
-      const lokalizacja = kopiaWysylkowa ? LOKALIZACJA_WYSYLKI : LOKALIZACJA_ODBIORU;
-      for (let po = null; ;) {
-        const { product } = await gql(Q_STANY, { id: p.id, po });
-        for (const v of product.variants.nodes) {
-          const poziomy = v.inventoryItem.inventoryLevels;
-          if (poziomy.pageInfo.hasNextPage || poziomy.nodes.length !== 1 || poziomy.nodes[0].location.id !== lokalizacja) {
-            e.push(`${v.sku}: wariant musi być przypisany wyłącznie do właściwej lokalizacji`);
-          }
-        }
-        if (!product.variants.pageInfo.hasNextPage) break;
-        po = product.variants.pageInfo.endCursor;
+    try {
+      const godziny = godzinyZTekstu(p.godziny?.value || DOMYSLNE_GODZINY);
+      if ([2, 3, 4, 5].some(d => !godziny[d]?.length)) {
+        e.push('dostępność produktu musi obejmować wszystkie dni od wtorku do piątku');
       }
-    }
+    } catch (blad) { e.push(blad.message); }
     if (!p.options.some(o => o.name === OPCJA)) e.push('brak opcji „Odbiór” (terminy.js doda ją przy najbliższym przebiegu)');
     const wersjaV = v => (v.selectedOptions || []).filter(o => o.name !== OPCJA && o.name !== 'Title').map(o => o.value).join(' / ');
     const wersje = [...new Set(W.map(wersjaV))];
@@ -108,14 +78,7 @@ async function kontrola(gql, log = console.log) {
     }
     const sa = new Set(W.map(v => v.sku));
     const brak = [...oczek.keys()].filter(s => !sa.has(s));
-    // Nadmiar dozwolony tylko jako „uśpiona” wersja: jedyny wariant wersji bez terminów, ze stanem 0.
-    const nadm = W.filter(v => !oczek.has(v.sku)).filter(v => {
-      const w = wersjaV(v);
-      const usp = ![...oczek.keys()].some(s => (s.split('/')[1] || '') === (w ? slug(w) : '')) && W.filter(x => wersjaV(x) === w).length === 1 && v.inventoryQuantity === 0;
-      return !usp;
-    });
     if (brak.length) e.push('brak terminów: ' + brak.join(', '));
-    if (nadm.length) e.push('nadmiarowe terminy: ' + nadm.map(v => v.sku || v.title).join(', '));
     if (!oczek.size && !W.some(v => v.inventoryQuantity > 0)) info.push(`${p.title.slice(0, 60)}: brak terminów w oknie (np. zamawianie zakończone)`);
     const ceny = new Map();
     const alergeny = new Map();
@@ -130,6 +93,7 @@ async function kontrola(gql, log = console.log) {
       if (pula !== null && v.inventoryQuantity > pula) e.push(`${s}: zostało ${v.inventoryQuantity} > pula ${pula}`);
       const t = oczek.get(v.sku);
       if (t && pula !== null && pula !== t.ile) info.push(`${p.title.slice(0, 50)} ${s}: pula ${pula}, z pól produktu ${t.ile} (zmiana jednego dnia?)`);
+      if (!oczek.has(v.sku)) continue; // zachowany termin poza oknem może mieć historyczną cenę i alergeny
       const w = wersjaV(v);
       if (!ceny.has(w)) ceny.set(w, new Set());
       ceny.get(w).add(v.price);
@@ -157,8 +121,9 @@ module.exports = { kontrola };
 
 if (require.main === module) {
   (async () => {
-    const { gql } = await require('./polacz.js').polacz();
-    const bledy = await kontrola(gql);
+    const teraz=new Date(); const { gql, sklep } = await require('./polacz.js').polacz();
+    if(sklep!=='g3cq0w-rk.myshopify.com')throw Error('Zły sklep');console.log('Sklep: ' + sklep);
+    const bledy = await kontrola(gql, console.log, teraz);
     if (bledy.length) process.exit(1);
   })().catch(e => { console.error('BŁĄD: ' + e.message); process.exit(1); });
 }
